@@ -14,8 +14,10 @@ updates:
     groups:
       python-tools:
         patterns:
+          - pyrefly
           - ruff
           - tox
+          - tox-uv
   - directory: /
     package-ecosystem: github-actions
     schedule:

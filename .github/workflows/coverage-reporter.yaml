@@ -50,14 +50,14 @@ jobs:
         uses: step-security/codacy-coverage-reporter-action@44e97cd9a5e5328b79a4fd414746d6b074da1411 # v1.3.0
         with:
           project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
-          continue-on-error: true # Codacy failure must not block GitHub upload
           coverage-reports: 'cobertura.xml'
           language: Python
 
       # GitHub Code Quality not enabled (or possible) for non-team
-      # - name: 'Upload coverage to GitHub Code Quality'
-      #   uses: actions/upload-code-coverage@d8e329117199404bba6fc81efe8093dc7c015e34 # v1.4.2
-      #   with:
-      #     file: cobertura.xml
-      #     label: 'code-coverage/tox'
-      #     language: Python
+      #  - name: 'Upload coverage to GitHub Code Quality'
+      #    if: ${{ !cancelled() }}
+      #    uses: actions/upload-code-coverage@d8e329117199404bba6fc81efe8093dc7c015e34 # v1.4.2
+      #    with:
+      #      file: cobertura.xml
+      #      label: 'code-coverage/tox'
+      #      language: Python

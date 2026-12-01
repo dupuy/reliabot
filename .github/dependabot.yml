@@ -30,12 +30,15 @@ updates:
           - actions/*
           - github/*
           - ossf/*
-          - step-security/*
+          - step-security/codacy-coverage-reporter-action
+          - step-security/harden-runner
       gh-actions-releases:
         patterns:
-          - ncipollo/release-action
+          - anchore/*
           - orhun/git-cliff-action
           - pypa/*
+          - sigstore/gh-action-sigstore-python
+          - step-security/release-action
   - directory: /fuzz
     package-ecosystem: docker
     schedule:

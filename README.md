@@ -129,20 +129,25 @@ Removed obsolete 'docker' entry in '/fuzz'
 Removed obsolete 'pip' entry in '/fuzz'
 Updating 'reliabot/.github/dependabot.yml'...
 reliabot$ cat -n reliabot/.github/dependabot.yml
- 1	---
- 2	# reliabot: mapping=2 offset=2 sequence=4
- 3	# reliabot: ignore=./reliabot # already tracked in repository root
- 4	# reliabot: ignore=testdir/
- 5	version: 2
- 6	updates:
- 7	  - directory: /
- 8	    package-ecosystem: pip
- 9	    schedule:
- 10	      interval: monthly
- 11	    groups:
- 12	      python-tools:
- 13	        - ruff
- 14	        - tox
+     1	---
+     2	# reliabot: mapping=2 offset=2 sequence=4
+     3	# reliabot: ignore=./reliabot # already tracked in repository root
+     4	# reliabot: ignore=testdir/
+     5	version: 2
+     6	updates:
+     7	  - directory: /
+     8	    package-ecosystem: pip
+     9	    schedule:
+    10	      interval: monthly
+    11	    cooldown:
+    12	      default-days: 7
+    13	    groups:
+    14	      python-tools:
+    15	        patterns:
+    16	          - pyrefly
+    17	          - ruff
+    18	          - tox
+    19	          - tox-uv
 ```
 
 ## Installation
@@ -153,7 +158,7 @@ Use `pip3` to install the `reliabot` Python script on your system or
 virtualenv. (Omit `-q` to see progress and warnings.)
 
 ```console
-reliabot$ pip3 install -q reliabot
+reliabot$ pip3 install -q --disable-pip-version-check reliabot
 ```
 
 If you use [`uv`][7], install Reliabot as an isolated command-line tool. `uv`
@@ -182,7 +187,7 @@ require installation of the C++ RE2 library (run `brew install re2`, or use
 Linux/BSD tools to install the `re2` package).
 
 ```console
-reliabot$ pip3 install -q 'reliabot[re2]'
+reliabot$ pip3 install -q --disable-pip-version-check 'reliabot[re2]'
 ```
 
 With `uv`, use the same extra:

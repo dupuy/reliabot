@@ -286,29 +286,29 @@ testing = ["devpi-process (>=1.1.1)", "pytest (>=9.0.2)", "pytest-mock (>=3.15.1
 
 [[package]]
 name = "tox-uv"
-version = "1.37.0"
+version = "1.37.9"
 description = "Integration of uv with tox (meta package with bundled uv)."
 optional = false
 python-versions = ">=3.11"
 groups = ["testing"]
 files = [
-    {file = "tox_uv-1.37.0-py3-none-any.whl", hash = "sha256:f2e7de8f12d7ffd850d2a3dcebf278cf72a8952a9abe75d84cfb54a76ee17ae4"},
+    {file = "tox_uv-1.37.9-py3-none-any.whl", hash = "sha256:c3a16f891115341fe751f50c4657b6bc449304e5917f3e35b7930cc6d75905c2"},
 ]
 
 [package.dependencies]
-tox-uv-bare = "1.37.0"
-uv = ">=0.9.27,<1"
+tox-uv-bare = "1.37.9"
+uv = ">=0.13.4,<1"
 
 [[package]]
 name = "tox-uv-bare"
-version = "1.37.0"
+version = "1.37.9"
 description = "Integration of uv with tox (bare package, bring your own uv)."
 optional = false
 python-versions = ">=3.11"
 groups = ["testing"]
 files = [
-    {file = "tox_uv_bare-1.37.0-py3-none-any.whl", hash = "sha256:a596c0726690e2182cc85dfbc2f39e6fddacb8f7ea08bf8bace122a17397cd13"},
-    {file = "tox_uv_bare-1.37.0.tar.gz", hash = "sha256:97418f2febec7da57d010ca6ffed8c7d56be9d425f381b74c7fe8d0213fccad9"},
+    {file = "tox_uv_bare-1.37.9-py3-none-any.whl", hash = "sha256:49fa9f73999b03f9b0baa3f484d1b03e8eef3ea2682a1927fb928c3a9f0aa468"},
+    {file = "tox_uv_bare-1.37.9.tar.gz", hash = "sha256:ea95c452c8b6db9e1e1015aa5daea6c182e9dff67484436f2e66e7db0cbbfebc"},
 ]
 
 [package.dependencies]

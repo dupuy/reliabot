@@ -1,10 +1,16 @@
 name: Notify fork on PR close/merge
 
-on: # zizmor: ignore[dangerous-triggers] OK as no code checkout or user input
+# OK as no code checkout or user input
+# jactionlint ignore=dangerous-triggers
+on:
   pull_request_target: # not pull_request as that requires workflow approval
     branches:
       - main
     types: [closed]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 # Declare default permissions as read only.
 permissions:
@@ -13,6 +19,7 @@ permissions:
 jobs:
   dispatch:
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     env:
       BASE: ${{ github.event.pull_request.base.ref }}
       HEAD: ${{ github.event.pull_request.head.ref }}

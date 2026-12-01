@@ -3,11 +3,17 @@
 
 name: 'Coverage Reporter'
 
-on: # zizmor: ignore[dangerous-triggers] no checkout, no direct context use
+# no checkout, no direct context use
+# jactionlint ignore=dangerous-triggers
+on:
   workflow_run:
     workflows: ['Run tests with coverage']
     types:
       - completed
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: false
 
 # Declare default permissions as read only.
 permissions:
@@ -16,6 +22,7 @@ permissions:
 jobs:
   coverage-reporter:
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read # Needed to download artifacts

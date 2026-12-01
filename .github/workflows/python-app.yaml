@@ -83,6 +83,10 @@ on:
       - 'testdir/**'
       - 'tox.ini'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Declare default permissions as read only.
 permissions:
   contents: read
@@ -91,6 +95,7 @@ jobs:
   tests:
     if: github.repository == 'dupuy/reliabot'
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
 
     outputs:
       VERSION_TAG: ${{ steps.computed.outputs.VERSION_TAG }}
@@ -134,6 +139,7 @@ jobs:
 
       - name: 'Compute outputs for other jobs'
         id: computed
+        shell: bash
         run: |
           {
             # All outputs from this job need to be sanitized if they are based
@@ -197,6 +203,7 @@ jobs:
 
   build:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
 
     # Build for pull requests AND for release-related push events to main.
     if: >

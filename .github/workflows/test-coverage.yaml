@@ -11,17 +11,24 @@ on:
       - reopened
       - synchronize
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Declare default permissions as read only.
-# code-quality: write is required to upload coverage data for the
-# "Restrict code coverage" ruleset rule (GitHub Code Quality, public preview).
 permissions:
   contents: read
-  code-quality: write
 
 jobs:
   tests:
     if: github.repository == 'dupuy/reliabot'
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    # code-quality: write is required to upload coverage data for the
+    # "Restrict code coverage" ruleset rule (GitHub Code Quality, public preview).
+    permissions:
+      contents: read
+      code-quality: write
 
     steps:
       - name: 'Harden runner'
@@ -50,6 +57,7 @@ jobs:
 
       - name: 'Compute outputs'
         id: computed
+        shell: bash
         run: >
           {
             COMMIT_TAG=$(git describe) &&

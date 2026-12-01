@@ -5,7 +5,9 @@ name: 'Publish release'
 # Since it runs in the context of the main branch, it has access to secrets
 # and OIDC tokens even for pull requests from forks.
 
-on: # zizmor: ignore[dangerous-triggers] no checkout, no direct context use
+# no checkout, no direct context use
+# jactionlint ignore=dangerous-triggers
+on:
   workflow_run:
     branches: [main]
     workflows: ['Test, build, release, and upload Python Poetry app']
@@ -16,14 +18,11 @@ on: # zizmor: ignore[dangerous-triggers] no checkout, no direct context use
 permissions:
   contents: read
 
-# Only run this workflow for one commit at a time, canceling running jobs.
-# If a previous `publish` run failed to start for any reason, it will run again
-# when a later push to main occurs. Builds always run from main, but there may
-# be metadata embedded in the job/workflow parameters, so it's best to cancel
-# earlier runs in favor of later ones.
+# Only run one publish workflow per commit SHA without cancelling an in-flight
+# release, so a re-run queues rather than leaving a release half-published.
 concurrency:
   group: publish-release-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   ARTIFACTS_DIR: artifacts
@@ -77,9 +76,12 @@ jobs:
 
       - name: 'Load metadata'
         id: metadata
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: | # zizmor: ignore[github-env] values are sanitized with safe()
+        # values are sanitized with safe()
+        # jactionlint ignore=github-env
+        run: |
           # Use grep to protect against metachars in folder name
           METADATA_FILE=$(find "$ARTIFACTS_DIR" -name metadata.json |
                           grep -E '^[0-9A-Za-z/._-]+$' | head -n 1)
@@ -346,7 +348,7 @@ jobs:
       id-token: write
     cache-mode: read
     # MUST use @v2.* version pin rather than a hash, required for SLSA Level 3
-    # zizmor: ignore[unpinned-uses]
+    # jactionlint ignore=unpinned-uses
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
     with:
       base64-subjects: ${{ needs.prepare.outputs.hashes }}
@@ -357,6 +359,7 @@ jobs:
 
   upload-provenance:
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     needs: [prepare, generate-provenance]
     # Only run if generate-provenance succeeds and this is a tagged release
     if: >
@@ -399,6 +402,7 @@ jobs:
 
   finalize-release:
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     needs: [prepare, upload-provenance]
     # Only run if upload succeeds, and it's a full release (pr_release is true)
     if: >

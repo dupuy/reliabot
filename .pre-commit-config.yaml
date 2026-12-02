@@ -465,6 +465,7 @@ ci:
   skip:
     - fix-frozen-tags
     - hadolint
+    - jactionlint # pending update with go-to-wheel fix for R/O filesystems
     - markdown-link-check
     - poetry-lock
     - prettier-workflows

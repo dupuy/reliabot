@@ -9,7 +9,9 @@
 
 name: 'Assign labels to PRs from conventional commit titles'
 
-on: # zizmor: ignore[dangerous-triggers] OK as no code checkout or user input
+# OK as no code checkout or user input
+# jactionlint ignore=dangerous-triggers
+on:
   pull_request_target:
     branches: ['main']
     types:
@@ -17,6 +19,11 @@ on: # zizmor: ignore[dangerous-triggers] OK as no code checkout or user input
       - ready_for_review
       - reopened
       - synchronize
+
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 # Declare default permissions as read only.
 permissions:
@@ -26,6 +33,7 @@ jobs:
   assign-labels:
     if: github.repository == 'dupuy/reliabot'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       pull-requests: write
     steps:

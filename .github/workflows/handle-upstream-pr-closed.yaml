@@ -4,6 +4,10 @@ on:
   repository_dispatch:
     types: [closed_upstream_pr]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.client_payload.pr_number || github.run_id }}
+  cancel-in-progress: false
+
 # Declare default permissions as read only.
 permissions:
   contents: read
@@ -11,6 +15,7 @@ permissions:
 jobs:
   handler:
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
 
     permissions:
       contents: write

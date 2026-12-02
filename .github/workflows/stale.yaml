@@ -17,6 +17,7 @@ jobs:
   stale:
     if: github.repository == 'dupuy/reliabot'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       issues: write
       pull-requests: write

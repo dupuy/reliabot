@@ -22,6 +22,7 @@ jobs:
   dependency-review:
     if: github.repository == 'dupuy/reliabot'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: 'Harden runner'
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0

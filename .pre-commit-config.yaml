@@ -1,3 +1,4 @@
+---
 # See https://pre-commit.com/ - to use these pre-commit (and commit-msg) hooks:
 #   $ brew install pre-commit  OR  $ pip install pre-commit
 # Then, in this repository:
@@ -57,25 +58,25 @@ repos:
     hooks:
       # prettier-ignore
       - files: >-
-          (?x)(^|/)(\
-            gem(s[.]rb|file)|[\w.-]*[.]gemspec|\
-            cargo[.]toml|\
-            composer[.]json|\
-            (?i:[\w.-]*dockerfile[\w.-]*|values[\w.-]*[.]ya?ml)|\
-            elm(-package)?[.]json|\
-            action[.]yml|\
-            [.]gitmodules|\
-            go[.]mod|\
-            build[.]gradle([.]kts)?|\
-            mix[.]exs|\
-            pom[.]xml|\
-            package[.]json|\
-            nuget[.]config|\
-            requirements[.]txt|pyproject[.]toml|\
-            pubspec[.]yaml|\
-            \w[\w.-]*[.](?:hcl|tf)|\
-            [.]github/workflows/[^/]*[.]ya?ml|\
-            [.]github/dependabot[.]yml\
+          (?x)(^|/)(
+            gem(s[.]rb|file)|[\w.-]*[.]gemspec|
+            cargo[.]toml|
+            composer[.]json|
+            (?i:[\w.-]*dockerfile[\w.-]*|values[\w.-]*[.]ya?ml)|
+            elm(-package)?[.]json|
+            action[.]yml|
+            [.]gitmodules|
+            go[.]mod|
+            build[.]gradle([.]kts)?|
+            mix[.]exs|
+            pom[.]xml|
+            package[.]json|
+            nuget[.]config|
+            requirements[.]txt|pyproject[.]toml|
+            pubspec[.]yaml|
+            \w[\w.-]*[.](?:hcl|tf)|
+            [.]github/workflows/[^/]*[.]ya?ml|
+            [.]github/dependabot[.]yml
             )$
         id: reliabot
         additional_dependencies:

@@ -79,8 +79,9 @@ repos:
             )$
         id: reliabot
         additional_dependencies:
-          - ruamel.yaml
-          - pyre2-updated # requires C++ RE2 library (`brew install re2`)
+          - ruamel.yaml==0.19.1
+          # pyre2-updated requires C++ RE2 library (`brew install re2`)
+          - pyre2-updated==0.3.9.post1
         args: [--update]
         entry: reliabot/reliabot.py
         language: python
@@ -89,8 +90,9 @@ repos:
         pass_filenames: false
       - id: reliabot-pre-commit-files
         additional_dependencies:
-          - ruamel.yaml
-          - pyre2-updated # requires C++ RE2 library (`brew install re2`)
+          - ruamel.yaml==0.19.1
+          # pyre2-updated requires C++ RE2 library (`brew install re2`)
+          - pyre2-updated==0.3.9.post1
         args: [--update-pre-commit]
         entry: reliabot/reliabot.py
         files: ^(reliabot/reliabot[.]py|[.]pre-commit-(config|hooks)[.]py)$
@@ -156,7 +158,7 @@ repos:
         # shellcheck Python installer relies on old setuptools API
         language_version: '3.11'
   - repo: https://github.com/scop/pre-commit-shfmt
-    rev: 479be5958357ba5ab65ce47172117348516860e9 # frozen: v3.14.1-1
+    rev: f610ff2b04f2e83e576ee003a985cff981e338fe # frozen: v3.15.0-1
     hooks:
       # Choose one of:
       # - id: shfmt-docker # Docker image (requires Docker to run)
@@ -167,14 +169,20 @@ repos:
         language_version: '3.11'
 
   # GitHub Actions and Workflows
-  - repo: https://github.com/jdx/jactionlint
-    # Replaces actionlint + zizmor; includes ShellCheck on workflow scripts
-    # Note: .pre-commit-hooks.yaml is deprecated in v2.7.0 for removal in v3
-    rev: 1342457921f4894b882889c5beaa42ff39d417e4 # frozen: v2.7.0
+  - repo: local
+    # Local repo + PyPI wheel hashes since deprecation of .pre-commit-hooks.yaml
+    # that is planned to be removed in jactionlint v3.
     hooks:
-      - id: jactionlint-shellcheck
-        args: [--fix]
-        exclude: testdir/
+      - id: jactionlint
+        name: Lint GitHub Actions workflow files
+        entry: jactionlint
+        language: python
+        additional_dependencies:
+          - jactionlint==2.7.0
+          - shellcheck-py==0.11.0.1
+        types: [yaml]
+        files: >-
+          ^(\.github/workflows/|\.github/dependabot\.yml$|(.*/)?action\.ya?ml$)
   # Prettier --write for GitHub workflows in local repository
   - repo: local
     hooks:
@@ -246,14 +254,14 @@ repos:
         # Needed for pylint import checks.
         # See https://stackoverflow.com/a/61238571/18829.
         additional_dependencies:
-          - ruamel.yaml
-          - setuptools # ModuleNotFoundError: No module named 'pkg_resources'
-          - typing_extensions # No module named 'typing_extensions'
+          - ruamel.yaml==0.19.1
+          - setuptools==84.2.1 # No module named 'pkg_resources'
+          - typing_extensions==4.16.0 # No module named 'typing_extensions'
         args:
           - --messages-only
           - --doc-warnings
           # All other prospector tools are replaced by ruff --fix
-          - --tool=pylint # comment out if you get "pylint: astroid-error ..."
+          - --tool=pylint
           - --tool=dodgy
   - repo: https://github.com/PyCQA/bandit
     rev: 92ae8b82fb422a639f0ed8d99e96cea769594e08 # frozen: 1.9.4
@@ -324,12 +332,12 @@ repos:
           - --wrap
           - '79'
         additional_dependencies:
-          - mdformat-beautysh # shell
-          - mdformat-black # python
-          - mdformat-config # json, toml, yaml
-          - mdformat-frontmatter # for Markdown & YAML
-          - mdformat-gfm # GitHub-flavored Markdown
-          - mdformat-toc # generate table of contents
+          - mdformat-beautysh==1.0.0 # shell
+          - mdformat-black==0.1.1 # python
+          - mdformat-config==0.2.1 # json, toml, yaml
+          - mdformat-frontmatter==2.2.0 # for Markdown & YAML
+          - mdformat-gfm==1.0.0 # GitHub-flavored Markdown
+          - mdformat-toc==0.5.0 # generate table of contents
         exclude: docs/CHANGELOG-.*|styles/|tests/
 
   - repo: https://github.com/markdownlint/markdownlint

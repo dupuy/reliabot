@@ -141,6 +141,7 @@ jobs:
         id: computed
         shell: bash
         run: |
+          if [ "${RUNNER_DEBUG:-}" = "1" ]; then set -x; fi
           {
             # All outputs from this job need to be sanitized if they are based
             # on user-supplied input in the PR including commits and comments.

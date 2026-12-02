@@ -184,6 +184,7 @@ repos:
         types: [yaml]
         files: >-
           ^(\.github/workflows/|\.github/dependabot\.yml$|(.*/)?action\.ya?ml$)
+        exclude: testdir/
   # Prettier --write for GitHub workflows in local repository
   - repo: local
     hooks:

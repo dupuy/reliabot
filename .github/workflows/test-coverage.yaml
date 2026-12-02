@@ -59,6 +59,7 @@ jobs:
         id: computed
         shell: bash
         run: >
+          if [ "${RUNNER_DEBUG:-}" = "1" ]; then set -x; fi;
           {
             COMMIT_TAG=$(git describe) &&
               echo "COMMIT_TAG=$COMMIT_TAG" >&2 ;

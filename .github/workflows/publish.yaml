@@ -76,15 +76,18 @@ jobs:
 
       - name: 'Load metadata'
         id: metadata
-        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         # values are sanitized with safe()
         # jactionlint ignore=github-env
         run: |
+          if [ "${RUNNER_DEBUG:-}" = "1" ]; then set -x; fi
           # Use grep to protect against metachars in folder name
+          set +o pipefail
           METADATA_FILE=$(find "$ARTIFACTS_DIR" -name metadata.json |
                           grep -E '^[0-9A-Za-z/._-]+$' | head -n 1)
+          set -o pipefail
           # Skip all later jobs in publish workflow if no artifacts are created
           if [ -z "$METADATA_FILE" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"

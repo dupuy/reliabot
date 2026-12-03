@@ -15,6 +15,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: false
 
+env:
+  ARTIFACTS_DIR: artifacts
+  COVERAGE_DIR: reliabot/reliabot
+
 # Declare default permissions as read only.
 permissions:
   contents: read
@@ -61,7 +65,7 @@ jobs:
           GH_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           gh run download "$GH_RUN_ID" --name coverage-report
-          cp "$(find "$ARTIFACTS_DIR" -name "$COVERAGE")" reliabot/reliabot/
+          cp "$(find "$ARTIFACTS_DIR" -name "$COVERAGE")" "$COVERAGE_DIR"/
 
       - name: 'Upload coverage to Codacy'
         uses: step-security/codacy-coverage-reporter-action@44e97cd9a5e5328b79a4fd414746d6b074da1411 # v1.3.0
@@ -76,6 +80,6 @@ jobs:
           #    if: ${{ !cancelled() }}
           #    uses: actions/upload-code-coverage@d8e329117199404bba6fc81efe8093dc7c015e34 # v1.4.2
           #    with:
-          #      file: reliabot/reliabot/${{ env.COVERAGE }}
+          #      file: ${{ env.COVERAGE_DIR }}/${{ env.COVERAGE }}
           #      label: 'code-coverage/tox'
           #      language: Python

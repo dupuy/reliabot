@@ -18,7 +18,8 @@
   exclude_types: [binary, directory, symlink]
   # prettier-ignore
   files: >-
-    (?x)(^|/)(
+    (?ix)(^|/)(
+      bun[.]lock|
       gem(s[.]rb|file)|[\w.-]*[.]gemspec|
       cargo[.]toml|
       composer[.]json|
@@ -28,10 +29,10 @@
       [.]gitmodules|
       go[.]mod|
       build[.]gradle([.]kts)?|
-      mix[.]exs|
+      mix[.](exs|lock)|
       pom[.]xml|
       package[.]json|
-      nuget[.]config|
+      nuget[.]config|\w[\w.-]*[.](?:[cf]s|vb)proj|
       requirements[.]txt|pyproject[.]toml|
       pubspec[.]yaml|
       \w[\w.-]*[.](?:hcl|tf)|

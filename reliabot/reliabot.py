@@ -258,6 +258,7 @@ DOT_YAML_RE: re.Pattern  # Search, not match; compiled by init_regex_engine().
 # https://github.com/search?q=org:dependabot+path:GIT_SUBMODULES+required_files_message&type=code
 
 ECOS = {  # Final overall pattern wraps each RE in a group named by the key.
+    "bun": r"bun[.]lock",
     "bundler": r"gem(s[.]rb|file)|[\w.-]*[.]gemspec",
     "cargo": r"cargo[.]toml",
     "composer": r"composer[.]json",
@@ -267,10 +268,10 @@ ECOS = {  # Final overall pattern wraps each RE in a group named by the key.
     "gitsubmodule": r"[.]gitmodules",
     "gomod": r"go[.]mod",
     "gradle": r"build[.]gradle([.]kts)?",
-    "hex": r"mix[.]exs",
+    "mix": r"mix[.](exs|lock)",
     "maven": r"pom[.]xml",
     "npm": r"package[.]json",
-    "nuget": r"nuget[.]config",
+    "nuget": r"nuget[.]config|\w[\w.-]*[.](?:[cf]s|vb)proj",
     "pip": r"requirements[.]txt|pyproject[.]toml",
     "pub": r"pubspec[.]yaml",
     "terraform": r"\w[\w.-]*[.](?:hcl|tf)",
@@ -286,7 +287,7 @@ ECOSYSTEM_FILE_PATTERNS = [
 ECOSYSTEM_INDENT = "\n  "
 ECOSYSTEM_JOIN = f"|{ECOSYSTEM_INDENT}"
 ECOSYSTEM_PATHS_RE = (
-    f"(?x)(^|/)({ECOSYSTEM_INDENT}"
+    f"(?ix)(^|/)({ECOSYSTEM_INDENT}"
     + ECOSYSTEM_JOIN.join(ECOSYSTEM_FILE_PATTERNS)
     + f"{ECOSYSTEM_INDENT})$"
 )
@@ -295,7 +296,7 @@ ECOSYSTEM_RE: re.Pattern  # See init_regex_engine() below.
 
 # Convert regexes to named groups with ecosystem names.
 ECOSYSTEM_RE_GROUPS = {k: f"(?P<{k}>{v})" for k, v in ECOS.items()}
-ECOSYSTEM_RE_MATCHER = "|".join(ECOSYSTEM_RE_GROUPS.values())
+ECOSYSTEM_RE_MATCHER = "(?i)" + "|".join(ECOSYSTEM_RE_GROUPS.values())
 
 EMITTER_INDENTS = {"mapping": 4, "offset": 2, "sequence": 4}
 EMITTER_SETTINGS: dict = EMITTER_INDENTS | {"width": 76, "yaml-start": True}
@@ -1049,7 +1050,7 @@ def find_ecosystems(
     >>> config_dir = join(TESTDIR, b"configured")
     >>> dont_ignore = lambda dir_path: False
     >>> find_ecosystems(config_dir, dont_ignore)  # doctest: +ELLIPSIS
-    defaultdict(<class 'set'>, {'/': {'github-actions'}, '/bundler':...)
+    defaultdict(<class 'set'>, {'/': {'github-actions'}, ...})
     """
     ecosystems = defaultdict(set)
     workflows = GITHUB_WORKFLOWS.decode("utf-8")
@@ -1620,9 +1621,9 @@ defaultdict(<class 'set'>, {'/': {'github-actions'}})
 >>> ecos = find_ecosystems(join(TESTDIR, TEST_CONFIGURED), dont_ignore)
 >>> ecos["/"] == {"github-actions"}
 True
->>> for subdir in ("bundler", "cargo",  "composer", "docker",
+>>> for subdir in ("bun", "bundler", "cargo",  "composer", "docker",
 ...                "elm", "gitsubmodule", "github-actions",
-...                "gomod", "gradle", "hex", "maven",
+...                "gomod", "gradle", "maven", "mix",
 ...                "npm", "nuget", "pip", "pub", "terraform"):
 ...     if subdir not in ecos["/" + subdir]:
 ...         print(f"'{subdir}' not found in /{subdir}")

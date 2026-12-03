@@ -27,6 +27,7 @@ jobs:
       contents: read
       actions: read # Needed to download artifacts
       code-quality: write
+    env: { COVERAGE: cobertura.xml }
     # Only run on primary fork, since this requires a Codacy project token
     if: >
       github.event.workflow_run.conclusion == 'success' &&
@@ -45,14 +46,6 @@ jobs:
             raw.githubusercontent.com:443
             release-assets.githubusercontent.com:443
 
-      - name: 'Download coverage report'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          GH_RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          gh run download "$GH_RUN_ID" --name coverage-report
-
       # Checkout is needed for correct file matching and avoiding this warning:
       #   warn [ReportRules] Report files will not be matched against git files
       #   reason: Could not retrieve files from local Git directory
@@ -61,19 +54,28 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: 'Download coverage report'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          gh run download "$GH_RUN_ID" --name coverage-report
+          cp "$(find "$ARTIFACTS_DIR" -name "$COVERAGE")" reliabot/reliabot/
+
       - name: 'Upload coverage to Codacy'
         uses: step-security/codacy-coverage-reporter-action@44e97cd9a5e5328b79a4fd414746d6b074da1411 # v1.3.0
         with:
           project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
           coverage-reporter-version: 14.1.3
-          coverage-reports: 'cobertura.xml'
+          coverage-reports: ${{ env.COVERAGE }}
           language: Python
 
-      # GitHub Code Quality not enabled (or possible) for non-team
-      #  - name: 'Upload coverage to GitHub Code Quality'
-      #    if: ${{ !cancelled() }}
-      #    uses: actions/upload-code-coverage@d8e329117199404bba6fc81efe8093dc7c015e34 # v1.4.2
-      #    with:
-      #      file: cobertura.xml
-      #      label: 'code-coverage/tox'
-      #      language: Python
+          # GitHub Code Quality not enabled (or possible) for non-team
+          #  - name: 'Upload coverage to GitHub Code Quality'
+          #    if: ${{ !cancelled() }}
+          #    uses: actions/upload-code-coverage@d8e329117199404bba6fc81efe8093dc7c015e34 # v1.4.2
+          #    with:
+          #      file: reliabot/reliabot/${{ env.COVERAGE }}
+          #      label: 'code-coverage/tox'
+          #      language: Python

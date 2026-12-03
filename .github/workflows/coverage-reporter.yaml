@@ -66,7 +66,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GH_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
+          find . -type d -o -name "$COVERAGE" >&2
           gh run download "$GH_RUN_ID" --name coverage-report --dir "$ARTIFACTS"
+          mkdir -p "$COVERAGE_DIR"
           cp "$(find "$ARTIFACTS" -name "$COVERAGE")" "$COVERAGE_DIR"/
 
       - name: 'Upload coverage to Codacy'

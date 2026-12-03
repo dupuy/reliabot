@@ -19,23 +19,38 @@
   # prettier-ignore
   files: >-
     (?ix)(^|/)(
+      apm.yml|
+      MODULE[.]bazel|WORKSPACE|
       bun[.]lock|
-      gem(s[.]rb|file)|[\w.-]*[.]gemspec|
-      cargo[.]toml|
+      Gemfile([.]lock)?|gems[.](rb|lock)|[\w.-]*[.]gemspec|
+      Cargo[.]toml|
       composer[.]json|
-      (?i:[\w.-]*dockerfile[\w.-]*|values[\w.-]*[.]ya?ml)|
+      environment[.]ya?ml|spec-file.txt|
+      deno.jsonc?|
+      devcontainer[.]json|
+      ([\w.-]*dockerfile[\w.-]*|values[\w.-]*[.]ya?ml)|
+      (docker-)?compose[.]ya?ml|
       elm(-package)?[.]json|
       action[.]yml|
       [.]gitmodules|
       go[.]mod|
-      build[.]gradle([.]kts)?|
-      mix[.](exs|lock)|
+      build[.]gradle([.]kts)?|gradle([.]lockfile|/libs.version.toml)|
+      Chart.lock|charts|
+      \b(Project|Manifest)[.]toml|
       pom[.]xml|
+      mix[.](exs|lock)|
+      flake[.]lock|
       package[.]json|
-      nuget[.]config|\w[\w.-]*[.](?:[cf]s|vb)proj|
+      nuget[.]config|\w[\w.-]*[.]([cf]s|vb)proj|
+      \w[\w.-]*[.]tofu|[.]opentofu-version|[.]tofurc|tofu[.]rc|
       requirements[.]txt|pyproject[.]toml|
+      [.]pre-commit(-config|-hooks)?[.]ya?ml|
       pubspec[.]yaml|
-      \w[\w.-]*[.](?:hcl|tf)|
+      rust-toolchain([.]toml)?|
+      build[.]sbt|
+      Package[.](swift|resolved)|
+      \w[\w.-]*[.](hcl|tf)|[.]terraform[.]lock[.]hcl|
+      vcpkg.json|
       [.]github/workflows/[^/]*[.]ya?ml|
       [.]github/dependabot[.]yml
       )$

@@ -46,8 +46,9 @@ import argparse
 import contextlib
 import os
 
+# init_regex_engine() may re-bind to re2
 # noinspection unused-imports
-import re  # noqa: TC003  # init_regex_engine() may re-bind to re2
+import re  # noqa: TC003
 import signal
 import subprocess
 import sys
@@ -251,30 +252,47 @@ DOT_YAML_RE: re.Pattern  # Search, not match; compiled by init_regex_engine().
 # Based on dependabot-core; replace GITHUB_ACTIONS with ecosystem in this URL:
 # https://github.com/search?q=org:dependabot+path:GITHUB_ACTIONS+required_files_message&type=code
 # to find the relevant code, and see the current list of package ecosystems at:
-# https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file#package-ecosystem
-# More ecosystem support (including beta ones) and filenames can be seen at
+# https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories
+# More ecosystem support (including beta ones) and filenames may be seen at
 # https://github.com/search?q=org:dependabot+required_files_message&type=code,
 # which also shows ones whose source folders don't match their names, like
 # https://github.com/search?q=org:dependabot+path:GIT_SUBMODULES+required_files_message&type=code
 
+# Filenames here show Case-sensitivity but are matched insensitively below.
+# Group names can't have dash (-), underscores are converted for ecosystems
 ECOS = {  # Final overall pattern wraps each RE in a group named by the key.
+    "apm": r"apm.yml",
+    "bazel": r"MODULE[.]bazel|WORKSPACE",
     "bun": r"bun[.]lock",
-    "bundler": r"gem(s[.]rb|file)|[\w.-]*[.]gemspec",
-    "cargo": r"cargo[.]toml",
+    "bundler": r"Gemfile([.]lock)?|gems[.](rb|lock)|[\w.-]*[.]gemspec",
+    "cargo": r"Cargo[.]toml",
     "composer": r"composer[.]json",
-    "docker": rf"(?i:[\w.-]*dockerfile[\w.-]*|values[\w.-]*{DOT_YAML})",
+    "conda": rf"environment{DOT_YAML}|spec-file.txt",
+    "deno": r"deno.jsonc?",
+    "devcontainers": r"devcontainer[.]json",
+    "docker": rf"([\w.-]*dockerfile[\w.-]*|values[\w.-]*{DOT_YAML})",
+    "docker_compose": rf"(docker-)?compose{DOT_YAML}",
     "elm": r"elm(-package)?[.]json",
-    "github_actions": r"action[.]yml",  # hyphen (-) not allowed in group name.
+    "github_actions": r"action[.]yml",
     "gitsubmodule": r"[.]gitmodules",
     "gomod": r"go[.]mod",
-    "gradle": r"build[.]gradle([.]kts)?",
-    "mix": r"mix[.](exs|lock)",
+    "gradle": r"build[.]gradle([.]kts)?|gradle([.]lockfile|/libs.version.toml)",
+    "helm": r"Chart.lock|charts",
+    "julia": r"\b(Project|Manifest)[.]toml",
     "maven": r"pom[.]xml",
+    "mix": r"mix[.](exs|lock)",
+    "nix": r"flake[.]lock",
     "npm": r"package[.]json",
-    "nuget": r"nuget[.]config|\w[\w.-]*[.](?:[cf]s|vb)proj",
+    "nuget": r"nuget[.]config|\w[\w.-]*[.]([cf]s|vb)proj",
+    "opentofu": r"\w[\w.-]*[.]tofu|[.]opentofu-version|[.]tofurc|tofu[.]rc",
     "pip": r"requirements[.]txt|pyproject[.]toml",
+    "pre_commit": rf"[.]pre-commit(-config|-hooks)?{DOT_YAML}",
     "pub": r"pubspec[.]yaml",
-    "terraform": r"\w[\w.-]*[.](?:hcl|tf)",
+    "rust_toolchain": r"rust-toolchain([.]toml)?",
+    "sbt": r"build[.]sbt",
+    "swift": r"Package[.](swift|resolved)",
+    "terraform": r"\w[\w.-]*[.](hcl|tf)|[.]terraform[.]lock[.]hcl",
+    "vcpkg": r"vcpkg.json",
 }
 # Combine regexes into pre-commit file pattern
 ECOSYSTEM_FILE_ACTIONS = f"[.]github/workflows/[^/]*{DOT_YAML}"
@@ -424,7 +442,9 @@ def init_regex_engine(
         ECOSYSTEM_RE = re.compile(ECOSYSTEM_RE_MATCHER)
     except re.error:  # pragma: no cover
         print("Internal error - bad regex in ECOS map", file=sys.stderr)
-        if not self_testing:
+        if self_testing:
+            print(f"===\n{ECOSYSTEM_RE_MATCHER}\n===", file=sys.stderr)
+        else:
             print(
                 f"  Diagnose with {sys.argv[0]} {DOCTEST_OPT}", file=sys.stderr
             )
@@ -1055,13 +1075,14 @@ def find_ecosystems(
     ecosystems = defaultdict(set)
     workflows = GITHUB_WORKFLOWS.decode("utf-8")
     any_files = False
-    for file in subprocess.check_output(GIT_LS, cwd=path).lower().splitlines():
+    for file in subprocess.check_output(GIT_LS, cwd=path).splitlines():
         any_files = True
         dir_name, filename = split(file.decode("utf-8"))  # Use fsdecode()?
         if ignored(dir_name):
             continue
         match = ECOSYSTEM_RE.fullmatch(filename)
         if match:
+            # for debugging: print(f"{filename} -> {match}", file=sys.stderr)
             for key, val in match.groupdict().items():
                 if val is not None:
                     ecosystems[join("/", dir_name)].add(key.replace("_", "-"))
@@ -1668,6 +1689,7 @@ SystemExit: 2
 >>> os.symlink("notdir/notfile", badlink)
 >>> main(["reliabot", "--insecure", "testdir/badlink"])  # doctest: +ELLIPSIS
 Creating 'testdir/badlink/.github/dependabot.yml'...
+No such file or directory
 Failed to write configuration file:
  No such file or directory: 'testdir/badlink/.github/dependabot.yml' in ...
 <Err.RUNTIME: 1>

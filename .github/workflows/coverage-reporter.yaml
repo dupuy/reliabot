@@ -45,14 +45,6 @@ jobs:
             raw.githubusercontent.com:443
             release-assets.githubusercontent.com:443
 
-      - name: 'Download coverage report'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          GH_RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          gh run download "$GH_RUN_ID" --name coverage-report
-
       # Checkout is needed for correct file matching and avoiding this warning:
       #   warn [ReportRules] Report files will not be matched against git files
       #   reason: Could not retrieve files from local Git directory
@@ -60,6 +52,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: 'Download coverage report'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          gh run download "$GH_RUN_ID" --name coverage-report
 
       - name: 'Upload coverage to Codacy'
         uses: step-security/codacy-coverage-reporter-action@44e97cd9a5e5328b79a4fd414746d6b074da1411 # v1.3.0

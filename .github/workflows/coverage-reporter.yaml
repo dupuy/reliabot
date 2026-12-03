@@ -58,6 +58,7 @@ jobs:
         with:
           project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
           coverage-reports: 'cobertura.xml'
+          coverage-reports-version: '14.1.3'
           language: Python
 
       # GitHub Code Quality not enabled (or possible) for non-team

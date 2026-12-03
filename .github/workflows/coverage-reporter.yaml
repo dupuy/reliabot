@@ -3,7 +3,7 @@
 
 name: 'Coverage Reporter'
 
-# no checkout, no direct context use
+# no use of checked out code or direct context use
 # jactionlint ignore=dangerous-triggers
 on:
   workflow_run:
@@ -31,7 +31,9 @@ jobs:
       contents: read
       actions: read # Needed to download artifacts
       code-quality: write
-    env: { COVERAGE: cobertura.xml }
+    env:
+      ARTIFACTS: artifacts
+      COVERAGE: cobertura.xml
     # Only run on primary fork, since this requires a Codacy project token
     if: >
       github.event.workflow_run.conclusion == 'success' &&
@@ -64,8 +66,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GH_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
-          gh run download "$GH_RUN_ID" --name coverage-report
-          cp "$(find "$ARTIFACTS_DIR" -name "$COVERAGE")" "$COVERAGE_DIR"/
+          gh run download "$GH_RUN_ID" --name coverage-report --dir "$ARTIFACTS"
+          cp "$(find "$ARTIFACTS" -name "$COVERAGE")" "$COVERAGE_DIR"/
 
       - name: 'Upload coverage to Codacy'
         uses: step-security/codacy-coverage-reporter-action@44e97cd9a5e5328b79a4fd414746d6b074da1411 # v1.3.0

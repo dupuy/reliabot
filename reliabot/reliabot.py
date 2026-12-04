@@ -59,6 +59,7 @@ import warnings
 from collections import defaultdict
 from contextvars import Context, ContextVar
 from enum import IntEnum
+from graphlib import CycleError, TopologicalSorter
 from io import SEEK_SET, StringIO
 from os.path import (
     basename,
@@ -249,7 +250,8 @@ DOCTEST_OPTION_FLAGS = 0  # Modified by init_regex_engine() on re.error.
 DOT_YML = r"[.]ya?ml"
 DOT_YML_RE: re.Pattern  # Search, not match; compiled by init_regex_engine().
 
-E_XTRA = r"(-[\w.-]+)?"
+E_BASE = r"\w[\w.-]*[.]"
+E_XTRA = r"([.-]\w+)*"
 
 # Based on dependabot-core; replace GITHUB_ACTIONS with ecosystem in this URL:
 # https://github.com/search?q=org:dependabot+path:GITHUB_ACTIONS+required_files_message&type=code
@@ -275,22 +277,26 @@ ECOS = no_capture(
     {
         "apm": r"apm[.]yml",
         "bazel": (
-            r"MODULE[.]bazel"
+            r"(\w[\w-]*[.])*MODULE[.]bazel"
             r"|WORKSPACE([.]bazel)?"
         ),
-        "bun": r"bun[.]lock",
+        # Detection of bun suppresses npm; TODO: require package.json too!
+        "bun": r"bun[.]lockb?",  # must convert binary .lockb to JSONC .lock
+        # Lockfiles for bundling of children and versioning-strategy
         "bundler": (
             r"Gemfile([.]lock)?"
-            r"|gems[.](rb|locked)"
-            r"|[\w.-]*[.]gemspec"
+            r"|gems[.](locked|rb)"
+            rf"|{E_BASE}gemspec"
         ),
-        "cargo": r"Cargo[.]toml",
-        "composer": r"composer[.]json",
-        "conda": rf"(environment|recipe){DOT_YML}",
+        # TODO: Parent with .lock and (workspace) .toml bundles children
+        "cargo": r"Cargo[.](lock|toml)",  # also for versioning-strategy
+        # TODO: ignore composer files under a vandor/ path - other ecos too?
+        "composer": r"composer[.](lock|json)",  # also for versioning-strategy
+        "conda": rf"environment{DOT_YML}",
         "deno": r"deno[.]jsonc?",
-        "devcontainers": r"[.]?devcontainer[.]json",  # may match in subfolder
-        "docker": r"[\w.-]*(docker|container)file[\w.-]*",
-        "docker_compose": rf"(docker-)?compose{E_XTRA}([.][\w-]+)?{DOT_YML}",
+        "devcontainers": r"[.]?devcontainer[.]json",  # see devcontainer_dir()
+        "docker": r"(\w[\w.-]*[._-])?(Docker|Container)file([._-][\w.-]*)?",
+        "docker_compose": rf"(docker-)?compose{E_XTRA}{DOT_YML}",
         "dotnet_sdk": r"global[.]json",
         "elm": r"elm(-package)?[.]json",
         "github_actions": rf"action{DOT_YML}",
@@ -302,49 +308,61 @@ ECOS = no_capture(
             r"|libs[.]versions[.]toml"
         ),
         "helm": (
-            r"Chart[.](yaml|lock)"
-            r"|charts/"  # subfolder with Helm configuration YAML
+            r"Chart[.](yaml|lock)"  # lockfiles for versioning-strategy
+            r"|charts/"  # TODO: match *.yaml in subfolders with Helm config?
         ),
-        "julia": rf"(Julia)?(Project|Manifest){E_XTRA}[.]toml",
+        "julia": rf"(Julia)?Project{E_XTRA}[.]toml",
         "maven": r"pom[.]xml",
-        "mix": r"mix[.](exs|lock)",
-        "nix": r"flake[.]lock",
-        "npm": r"package[.]json",
+        # TODO: Parent with mix.lock bundles children
+        "mix": r"mix[.](exs|lock)",  # lockfiles also for versioning-strategy
+        "nix": r"flake[.](lock|nix)",  # TODO: both files are required
+        # TODO: use lockfiles for bundling of children and versioning-strategy
+        "npm": (
+            r"npm-shrinkwrap[.]json"
+            r"|package(-lock)?[.]json"
+            "|\n  "  # line break for .pre-commit-*.yaml files
+            r"pnpm-(lock|workspace)[.]yaml"
+            r"|yarn[.]lock"
+        ),
         "nuget": (
             r"Directory[.]Build[.](props|targets)"
-            r"Directory[.]Packages[.]props"
+            r"|Directory[.]Packages[.]props"
             "|\n  "  # line break for .pre-commit-*.yaml files
             r"dotnet-tools[.]json"
-            r"|NuGet.Config"  # not maintained but read by Dependabot
+            r"|NuGet[.]Config"  # not maintained but read by Dependabot
             "|\n  "  # line break for .pre-commit-*.yaml files
             r"packages[.](config|lock[.]json)"
-            r"|[\w.-]+[.](cs|fs|vb)proj"
+            rf"|{E_BASE}(cs|fs|vb)proj"
         ),
         # Detection of opentofu suppresses terraform
         "opentofu": (
-            r"\w[\w.-]*[.]tofu"
+            rf"{E_BASE}tofu"
             # following are just for distinguishing OpenTofu using .tf files
             r"|[.]opentofu-version"
             r"|[.]tofurc|tofu[.]rc"
         ),
+        # Lockfiles are used to suggest `versioning-strategy: lockfile-only`
         "pip": (
             r"Pipfile([.]lock)?"
+            r"|poetry[.]lock"
             r"|pyproject[.]toml"
             "|\n  "  # line break for .pre-commit-*.yaml files
             rf"requirements{E_XTRA}[.](txt|in)"
             r"|setup[.]py"
-            # Dependabot won't update setup.cfg, as pyproject.toml is the standard
+            # Dependabot won't update setup.cfg, pyproject.toml is the standard
+            # future standard for locks is rf"|pylock{E_XTRA}[.]toml"
         ),
         "pre_commit": rf"[.]pre-commit(-config)?{DOT_YML}",
-        "pub": r"pubspec[.]yaml",
+        "pub": r"pubspec[.](lock|yaml)",  # lockfile for versioning-strategy
         "rust_toolchain": r"rust-toolchain([.]toml)?",
         "sbt": r"build[.]sbt",
         "swift": r"Package[.](swift|resolved)",  # may match in subfolder
         "terraform": (
-            r"\w[\w.-]*[.](hcl|tf)"
-            r"|[.]terraform[.]lock[.]hcl"
+            rf"{E_BASE}(hcl|tf)"
+            r"|[.]terraform[.]lock[.]hcl"  # for confirmation if only .hcl
         ),
         # Detection of uv suppresses pip
+        # TODO: use lockfiles for bundling of children and versioning-strategy
         "uv": r"uv[.]lock",
         "vcpkg": r"vcpkg(-configuration)?[.]json",
     }
@@ -432,6 +450,37 @@ else:
     from ruamel.yaml.reader import ReaderError
 
 SECURE_MAX_MODE = 0o666  # Maximum file mode (rw-rw-rw-) unless --insecure
+
+
+def validate_suppressions(suppresses: dict[str, str]) -> dict[str, str]:
+    """Ensure that there are no cycles in the suppression data.
+
+    Uses graphlib.TopologicalSorter for cycle detection.
+
+    >>> suppressions = {"a": "b", "b": "c"}
+    >>> validate_suppressions(suppressions) == suppressions
+    True
+    >>> suppressions["c"] = "a"
+    >>> validate_suppressions(suppressions)
+    Traceback (most recent call last):
+    ...
+    SystemExit: 9
+    """
+    # Wrap winner and loser in tuples since TopologicalSorter expects hashable
+    # iterables for predecessors/successors.
+    graph = {winner: (loser,) for winner, loser in suppresses.items()}
+    try:
+        TopologicalSorter(graph).prepare()
+        return suppresses
+    except CycleError:
+        error("SUPPRESSES has at least one cycle")  # exits with internal error
+        return {}  # never reached, just for type-safety
+
+
+# Ecosystems that, when detected in a folder, suppress another one there.
+SUPPRESSES = validate_suppressions(
+    {"bun": "npm", "opentofu": "terraform", "uv": "pip"}
+)
 
 TESTDIR = b"testdir"  # dead:disable
 TEST_CONFIGURED = b"configured"  # dead:disable
@@ -912,7 +961,7 @@ def load_dependabot_config(config_yml: bytes) -> CommentedMap | dict:
 
     >>> dependabot_yml = join(TESTDIR, b"configured", GITHUB_DEPENDABOT)
     >>> load_dependabot_config(dependabot_yml)  # doctest: +ELLIPSIS
-    {'version': 2, 'updates': [{'package-ecosystem': ...
+    {'version': 2, 'updates': [{'directory': '/', ...
     """
     with open(config_yml, encoding="utf-8") as dependabot_file:
         try:
@@ -1116,6 +1165,34 @@ class Exclusions:
         return lambda path: self.match_path(key, path)
 
 
+def devcontainer_dir(dir_name: str) -> str:
+    """Get the directory that Dependabot expects for a dev container file.
+
+    Files in `.devcontainer`, or in a direct subdirectory, belong to the
+    directory containing `.devcontainer`.
+
+    :param dir_name: relative path of the directory with the devcontainer file.
+    :returns: relative path of the directory to configure.
+
+    >>> devcontainer_dir(".devcontainer")
+    ''
+    >>> devcontainer_dir("app/.devcontainer")
+    'app'
+    >>> devcontainer_dir("app/.devcontainer/python")
+    'app'
+    >>> # TODO: is there a reason to limit this to direct subdirectories?
+    >>> devcontainer_dir("app/.devcontainer/app/another")
+    'app/.devcontainer/app/another'
+    >>> devcontainer_dir("app")
+    'app'
+    """
+    parts = dir_name.split("/")
+    for index in (len(parts) - 1, len(parts) - 2):
+        if index >= 0 and parts[index] == ".devcontainer":
+            return "/".join(parts[:index])
+    return dir_name
+
+
 def find_ecosystems(
     path: bytes, ignored: Callable[[str], bool]
 ) -> dict[str, set[str]]:
@@ -1143,13 +1220,29 @@ def find_ecosystems(
         if match := ECOSYSTEM_RE2.fullmatch(filename):
             # debug print(f"ECOS: {filename} -> {match}", file=sys.stderr)
             for key, val in match.groupdict().items():
-                if val is not None:
-                    ecosystems[join("/", dir_name)].add(key.replace("_", "-"))
+                if val is None:
+                    continue
+                eco = key.replace("_", "-")
+                folder = dir_name
+                if eco == "devcontainers":
+                    folder = devcontainer_dir(dir_name)
+                    if folder != dir_name and ignored(folder):
+                        continue
+                ecosystems[join("/", folder)].add(eco)
         if DOT_YML_RE.search(filename.lower()) and dir_name == workflows:
             ecosystems["/"].add(fsdecode(GITHUB_ACTIONS))
     if not any_files:
         msg = f"'{fsdecode(path)}' has no files tracked by Git."
         raise RuntimeError(msg)
+    # TODO: what should happen if ecosystems=A,B,C and A>B and B>C ?
+    # (at a minimum, it should not depend on ordering in file)
+    # Checking `winner` presence in a copy of the names set prevents that.
+    # Validating SUPPRESSES at initialization handles the case of cycles.
+    for names in ecosystems.values():
+        all_names = names.copy()
+        for winner, loser in SUPPRESSES.items():
+            if winner in all_names:
+                names.discard(loser)
     return ecosystems
 
 
@@ -1187,8 +1280,6 @@ def update_dependabot_config(
     >>> ecos2 = {
     ...     "/": {"pip"},
     ...     "/test": {"npm"},
-    ...     "schedule": {"interval": "monthly"},
-    ...     "cooldown": {"default-days": 7},
     ... }
     >>> update_dependabot_config(test_conf, ecos2, dont_keep)
     True
@@ -1739,12 +1830,62 @@ defaultdict(<class 'set'>, {'/': {'github-actions'}})
 >>> ecos = find_ecosystems(join(TESTDIR, TEST_CONFIGURED), dont_ignore)
 >>> ecos["/"] == {"github-actions"}
 True
->>> for subdir in ("bun", "bundler", "cargo",  "composer", "docker",
-...                "elm", "gitsubmodule", "github-actions",
-...                "gomod", "gradle", "maven", "mix",
-...                "npm", "nuget", "pip", "pub", "terraform"):
-...     if subdir not in ecos["/" + subdir]:
-...         print(f"'{subdir}' not found in /{subdir}")
+
+Running on each fixture folder must not change its Dependabot config.
+
+>>> for folder in (b"configured", b"config-alt", b"config-bis", b"config-ter"):
+...     top = join(TESTDIR, folder)
+...     conf = load_dependabot_config(join(top, GITHUB_DEPENDABOT))
+...     want = {(u["directory"], u["package-ecosystem"]) for u in conf["updates"]}
+...     found = find_ecosystems(top, dont_ignore)
+...     got = {(path, eco) for path, names in found.items() for eco in names}
+...     for path, eco in sorted(got - want):
+...         print(f"{fsdecode(folder)}: unwanted '{eco}' in {path}")
+...     for path, eco in sorted(want - got):
+...         print(f"{fsdecode(folder)}: missing '{eco}' in {path}")
+...     if update_dependabot_config(conf, found, dont_ignore):
+...         print(f"{fsdecode(folder)}: configuration would be updated")
+
+>>> ecos = find_ecosystems(join(TESTDIR, TEST_CONFIGURED), dont_ignore)
+>>> for key in ECOS:
+...     eco = key.replace("_", "-")
+...     subdir = "/" + eco
+...     if eco not in ecos[subdir]:
+...         print(f"'{eco}' not found in {subdir}")
+
+Check each fixture file, reporting any that don't match for their folder's
+ecosystem (lockfiles, companion files, and names that should not match).
+
+>>> for config in ("configured", "config-alt", "config-bis", "config-ter"):
+...     top = join("testdir", config)
+...     for path in subprocess.check_output(GIT_LS, cwd=top, text=True).split():
+...         eco = path.split("/")[0]
+...         match = ECOSYSTEM_RE2.fullmatch(basename(path))
+...         key = eco.replace("-", "_")
+...         if eco != ".github" and not (match and match.groupdict()[key]):
+...             print(f"{config}/{path}")
+configured/apm/apm.lock.yaml
+configured/bun/package.json
+configured/devcontainers/.devcontainer/devcontainer-lock.json
+configured/helm/values.yaml
+configured/julia/Manifest.toml
+configured/opentofu/.terraform.lock.hcl
+configured/pip/pylock.toml
+configured/uv/pyproject.toml
+config-alt/bun/package.json
+config-alt/bun/packages/example/package.json
+config-alt/conda/meta.yaml
+config-alt/gradle/settings.gradle.kts
+config-alt/pip/pylock.dev.toml
+config-alt/swift/project.pbxproj
+config-alt/uv/packages/example/pyproject.toml
+config-alt/uv/pyproject.toml
+config-bis/bun/package.json
+config-bis/conda/recipe.yaml
+config-bis/nuget/NuGetXConfig
+config-bis/pip/pdm.lock
+config-ter/bazel/MODULE.bazel.lock
+config-ter/conda/spec-file.txt
 """,
     _MAIN: r"""
 >>> stderr = sys.stderr

@@ -20,16 +20,16 @@
   files: >-
     (?ix)(^|/)(
       apm[.]yml|
-      MODULE[.]bazel|WORKSPACE(?:[.]bazel)?|
-      bun[.]lock|
-      Gemfile(?:[.]lock)?|gems[.](?:rb|locked)|[\w.-]*[.]gemspec|
-      Cargo[.]toml|
-      composer[.]json|
-      (?:environment|recipe)[.]ya?ml|
+      (?:\w[\w-]*[.])*MODULE[.]bazel|WORKSPACE(?:[.]bazel)?|
+      bun[.]lockb?|
+      Gemfile(?:[.]lock)?|gems[.](?:locked|rb)|\w[\w.-]*[.]gemspec|
+      Cargo[.](?:lock|toml)|
+      composer[.](?:lock|json)|
+      environment[.]ya?ml|
       deno[.]jsonc?|
       [.]?devcontainer[.]json|
-      [\w.-]*(?:docker|container)file[\w.-]*|
-      (?:docker-)?compose(?:-[\w.-]+)?(?:[.][\w-]+)?[.]ya?ml|
+      (?:\w[\w.-]*[._-])?(?:Docker|Container)file(?:[._-][\w.-]*)?|
+      (?:docker-)?compose(?:[.-]\w+)*[.]ya?ml|
       global[.]json|
       elm(?:-package)?[.]json|
       action[.]ya?ml|
@@ -37,19 +37,20 @@
       go[.](?:mod|work)|
       build[.]gradle(?:[.]kts)?|gradle[.]lockfile|libs[.]versions[.]toml|
       Chart[.](?:yaml|lock)|charts/|
-      (?:Julia)?(?:Project|Manifest)(?:-[\w.-]+)?[.]toml|
+      (?:Julia)?Project(?:[.-]\w+)*[.]toml|
       pom[.]xml|
       mix[.](?:exs|lock)|
-      flake[.]lock|
-      package[.]json|
-      Directory[.]Build[.](?:props|targets)Directory[.]Packages[.]props|
-      dotnet-tools[.]json|NuGet.Config|
-      packages[.](?:config|lock[.]json)|[\w.-]+[.](?:cs|fs|vb)proj|
+      flake[.](?:lock|nix)|
+      npm-shrinkwrap[.]json|package(?:-lock)?[.]json|
+      pnpm-(?:lock|workspace)[.]yaml|yarn[.]lock|
+      Directory[.]Build[.](?:props|targets)|Directory[.]Packages[.]props|
+      dotnet-tools[.]json|NuGet[.]Config|
+      packages[.](?:config|lock[.]json)|\w[\w.-]*[.](?:cs|fs|vb)proj|
       \w[\w.-]*[.]tofu|[.]opentofu-version|[.]tofurc|tofu[.]rc|
-      Pipfile(?:[.]lock)?|pyproject[.]toml|
-      requirements(?:-[\w.-]+)?[.](?:txt|in)|setup[.]py|
+      Pipfile(?:[.]lock)?|poetry[.]lock|pyproject[.]toml|
+      requirements(?:[.-]\w+)*[.](?:txt|in)|setup[.]py|
       [.]pre-commit(?:-config)?[.]ya?ml|
-      pubspec[.]yaml|
+      pubspec[.](?:lock|yaml)|
       rust-toolchain(?:[.]toml)?|
       build[.]sbt|
       Package[.](?:swift|resolved)|

@@ -239,15 +239,17 @@ COMMENT_PREFIX = "# reliabot:"
 COMMENT_PREFIX_MATCH: re.Pattern  # Compiled by init_regex_engine().
 
 DEFAULT_INTERVAL = "monthly"
+DEFAULT_DAYS = 7
 
 DEPENDABOT_CONFIG = b"dependabot.yml"
 
 DOCTEST_OPT = "--self-test"  # Command line option for running doctests.
 DOCTEST_OPTION_FLAGS = 0  # Modified by init_regex_engine() on re.error.
 
-DOT_YAML = r"[.]ya?ml"
-DOT_YAML_RE: re.Pattern  # Search, not match; compiled by init_regex_engine().
+DOT_YML = r"[.]ya?ml"
+DOT_YML_RE: re.Pattern  # Search, not match; compiled by init_regex_engine().
 
+E_XTRA = r"(-[\w.-]+)?"
 
 # Based on dependabot-core; replace GITHUB_ACTIONS with ecosystem in this URL:
 # https://github.com/search?q=org:dependabot+path:GITHUB_ACTIONS+required_files_message&type=code
@@ -258,44 +260,97 @@ DOT_YAML_RE: re.Pattern  # Search, not match; compiled by init_regex_engine().
 # which also shows ones whose source folders don't match their names, like
 # https://github.com/search?q=org:dependabot+path:GIT_SUBMODULES+required_files_message&type=code
 
+
+def no_capture(ecos: dict[str, str]) -> dict[str, str]:
+    """Add `?:` to all open parens `(` to suppress capturing subgroups."""
+    return {k: v.replace("(", "(?:") for k, v in ecos.items()}
+
+
 # Filenames here show Case-sensitivity but are matched insensitively below.
+# Prefer using filenames that are actually maintained by Dependabot.
 # Group names can't have dash (-), underscores are converted for ecosystems
-ECOS = {  # Final overall pattern wraps each RE in a group named by the key.
-    "apm": r"apm.yml",
-    "bazel": r"MODULE[.]bazel|WORKSPACE",
-    "bun": r"bun[.]lock",
-    "bundler": r"Gemfile([.]lock)?|gems[.](rb|lock)|[\w.-]*[.]gemspec",
-    "cargo": r"Cargo[.]toml",
-    "composer": r"composer[.]json",
-    "conda": rf"environment{DOT_YAML}|spec-file.txt",
-    "deno": r"deno.jsonc?",
-    "devcontainers": r"devcontainer[.]json",
-    "docker": rf"([\w.-]*dockerfile[\w.-]*|values[\w.-]*{DOT_YAML})",
-    "docker_compose": rf"(docker-)?compose{DOT_YAML}",
-    "elm": r"elm(-package)?[.]json",
-    "github_actions": r"action[.]yml",
-    "gitsubmodule": r"[.]gitmodules",
-    "gomod": r"go[.]mod",
-    "gradle": r"build[.]gradle([.]kts)?|gradle([.]lockfile|/libs.version.toml)",
-    "helm": r"Chart.lock|charts",
-    "julia": r"\b(Project|Manifest)[.]toml",
-    "maven": r"pom[.]xml",
-    "mix": r"mix[.](exs|lock)",
-    "nix": r"flake[.]lock",
-    "npm": r"package[.]json",
-    "nuget": r"nuget[.]config|\w[\w.-]*[.]([cf]s|vb)proj",
-    "opentofu": r"\w[\w.-]*[.]tofu|[.]opentofu-version|[.]tofurc|tofu[.]rc",
-    "pip": r"requirements[.]txt|pyproject[.]toml",
-    "pre_commit": rf"[.]pre-commit(-config|-hooks)?{DOT_YAML}",
-    "pub": r"pubspec[.]yaml",
-    "rust_toolchain": r"rust-toolchain([.]toml)?",
-    "sbt": r"build[.]sbt",
-    "swift": r"Package[.](swift|resolved)",
-    "terraform": r"\w[\w.-]*[.](hcl|tf)|[.]terraform[.]lock[.]hcl",
-    "vcpkg": r"vcpkg.json",
-}
+# Don't add any `?` modifiers inside parentheses as no_capture adds `?:`.
+# Final overall pattern wraps each RE in a group named by the key.
+ECOS = no_capture(
+    {
+        "apm": r"apm[.]yml",
+        "bazel": (
+            r"MODULE[.]bazel"
+            r"|WORKSPACE([.]bazel)?"
+        ),
+        "bun": r"bun[.]lock",
+        "bundler": (
+            r"Gemfile([.]lock)?"
+            r"|gems[.](rb|locked)"
+            r"|[\w.-]*[.]gemspec"
+        ),
+        "cargo": r"Cargo[.]toml",
+        "composer": r"composer[.]json",
+        "conda": rf"(environment|recipe){DOT_YML}",
+        "deno": r"deno[.]jsonc?",
+        "devcontainers": r"[.]?devcontainer[.]json",  # may match in subfolder
+        "docker": r"[\w.-]*(docker|container)file[\w.-]*",
+        "docker_compose": rf"(docker-)?compose{E_XTRA}([.][\w-]+)?{DOT_YML}",
+        "dotnet_sdk": r"global[.]json",
+        "elm": r"elm(-package)?[.]json",
+        "github_actions": rf"action{DOT_YML}",
+        "gitsubmodule": r"[.]gitmodules",
+        "gomod": r"go[.](mod|work)",
+        "gradle": (
+            r"build[.]gradle([.]kts)?"
+            r"|gradle[.]lockfile"
+            r"|libs[.]versions[.]toml"
+        ),
+        "helm": (
+            r"Chart[.](yaml|lock)"
+            r"|charts/"  # subfolder with Helm configuration YAML
+        ),
+        "julia": rf"(Julia)?(Project|Manifest){E_XTRA}[.]toml",
+        "maven": r"pom[.]xml",
+        "mix": r"mix[.](exs|lock)",
+        "nix": r"flake[.]lock",
+        "npm": r"package[.]json",
+        "nuget": (
+            r"Directory[.]Build[.](props|targets)"
+            r"Directory[.]Packages[.]props"
+            "|\n  "  # line break for .pre-commit-*.yaml files
+            r"dotnet-tools[.]json"
+            r"|NuGet.Config"  # not maintained but read by Dependabot
+            "|\n  "  # line break for .pre-commit-*.yaml files
+            r"packages[.](config|lock[.]json)"
+            r"|[\w.-]+[.](cs|fs|vb)proj"
+        ),
+        # Detection of opentofu suppresses terraform
+        "opentofu": (
+            r"\w[\w.-]*[.]tofu"
+            # following are just for distinguishing OpenTofu using .tf files
+            r"|[.]opentofu-version"
+            r"|[.]tofurc|tofu[.]rc"
+        ),
+        "pip": (
+            r"Pipfile([.]lock)?"
+            r"|pyproject[.]toml"
+            "|\n  "  # line break for .pre-commit-*.yaml files
+            rf"requirements{E_XTRA}[.](txt|in)"
+            r"|setup[.]py"
+            # Dependabot won't update setup.cfg, as pyproject.toml is the standard
+        ),
+        "pre_commit": rf"[.]pre-commit(-config)?{DOT_YML}",
+        "pub": r"pubspec[.]yaml",
+        "rust_toolchain": r"rust-toolchain([.]toml)?",
+        "sbt": r"build[.]sbt",
+        "swift": r"Package[.](swift|resolved)",  # may match in subfolder
+        "terraform": (
+            r"\w[\w.-]*[.](hcl|tf)"
+            r"|[.]terraform[.]lock[.]hcl"
+        ),
+        # Detection of uv suppresses pip
+        "uv": r"uv[.]lock",
+        "vcpkg": r"vcpkg(-configuration)?[.]json",
+    }
+)
 # Combine regexes into pre-commit file pattern
-ECOSYSTEM_FILE_ACTIONS = f"[.]github/workflows/[^/]*{DOT_YAML}"
+ECOSYSTEM_FILE_ACTIONS = f"[.]github/workflows/[^/]*{DOT_YML}"
 ECOSYSTEM_FILE_DEPENDABOT = "[.]github/dependabot[.]yml"
 ECOSYSTEM_FILE_PATTERNS = [
     *ECOS.values(),
@@ -304,16 +359,20 @@ ECOSYSTEM_FILE_PATTERNS = [
 ]
 ECOSYSTEM_INDENT = "\n  "
 ECOSYSTEM_JOIN = f"|{ECOSYSTEM_INDENT}"
-ECOSYSTEM_PATHS_RE = (
+ECOSYSTEM_PATHS_PCRE = (
     f"(?ix)(^|/)({ECOSYSTEM_INDENT}"
     + ECOSYSTEM_JOIN.join(ECOSYSTEM_FILE_PATTERNS)
     + f"{ECOSYSTEM_INDENT})$"
 )
 
-ECOSYSTEM_RE: re.Pattern  # See init_regex_engine() below.
+ECOSYSTEM_RE2: re.Pattern  # See init_regex_engine() below.
 
 # Convert regexes to named groups with ecosystem names.
-ECOSYSTEM_RE_GROUPS = {k: f"(?P<{k}>{v})" for k, v in ECOS.items()}
+ECOSYSTEM_RE_GROUPS = {
+    # Strip all whitespace out of patterns as RE2 doesn't support ?x/re.VERBOSE
+    k: f"(?P<{k}>{''.join(v.split())})"
+    for k, v in ECOS.items()
+}
 ECOSYSTEM_RE_MATCHER = "(?i)" + "|".join(ECOSYSTEM_RE_GROUPS.values())
 
 EMITTER_INDENTS = {"mapping": 4, "offset": 2, "sequence": 4}
@@ -410,14 +469,17 @@ def init_regex_engine(
     :param self_testing: running the self-test, so a regex failure is diagnosed by
         the tests rather than exiting (`--self-test` option).
 
+    >>> [key for key in ECOS.keys() if re.search("[^a-zA-Z0-9_]", key)]
+    ... # keys in ECOS must be valid identifiers, use `_` instead of `-`
+    []
     >>> init_regex_engine(force_re=True, self_testing=True)
-    >>> RE_INITIALIZED and ECOSYSTEM_RE is not None
+    >>> RE_INITIALIZED and ECOSYSTEM_RE2 is not None
     True
     """
     # noinspection global-undefined
     global re, RE_INITIALIZED  # noqa: PLW0603
     global COMMENT_PREFIX_MATCH  # noqa: PLW0603
-    global DOT_YAML_RE, ECOSYSTEM_RE  # noqa: PLW0603
+    global DOT_YML_RE, ECOSYSTEM_RE2  # noqa: PLW0603
     global DOCTEST_OPTION_FLAGS  # noqa: PLW0603
 
     if RE_INITIALIZED:
@@ -437,9 +499,9 @@ def init_regex_engine(
             re = re2
 
     COMMENT_PREFIX_MATCH = re.compile(rf"\s*{COMMENT_PREFIX}")
-    DOT_YAML_RE = re.compile(rf"{DOT_YAML}$")
+    DOT_YML_RE = re.compile(rf"{DOT_YML}$")
     try:  # It's easy to mess up the regexes. Don't let it break the self test.
-        ECOSYSTEM_RE = re.compile(ECOSYSTEM_RE_MATCHER)
+        ECOSYSTEM_RE2 = re.compile(ECOSYSTEM_RE_MATCHER)
     except re.error:  # pragma: no cover
         print("Internal error - bad regex in ECOS map", file=sys.stderr)
         if self_testing:
@@ -822,8 +884,7 @@ def check_git_repository(path: bytes) -> None:
         msg += "is not a Git repository."
         raise RuntimeError(msg)
     if not isdir(git_dir):
-        real_git_dir = resolve_gitdir_file(git_dir, path)
-        if real_git_dir != b"":
+        if real_git_dir := resolve_gitdir_file(git_dir, path):
             real_git_str = fsdecode(real_git_dir)
             dedup_warn(f"On worktree '{path_str}' of '{real_git_str}'")
             if isdir(real_git_dir):
@@ -901,8 +962,7 @@ def extract_settings(
         return settings
 
     for comment in comments:
-        match = COMMENT_PREFIX_MATCH.match(comment)
-        if match:
+        if match := COMMENT_PREFIX_MATCH.match(comment):
             get_comment_settings(settings, comment[match.end() :])
     return settings
 
@@ -1065,7 +1125,7 @@ def find_ecosystems(
     :param ignored: Matching function that returns whether dir path is ignored.
     :returns: A map of relative directory paths to sets of ecosystem types.
 
-    >>> ECOSYSTEM_RE is not None  # Regex fail check for FAIL_FAST self-test
+    >>> ECOSYSTEM_RE2 is not None  # Regex fail check for FAIL_FAST self-test
     True
     >>> config_dir = join(TESTDIR, b"configured")
     >>> dont_ignore = lambda dir_path: False
@@ -1080,13 +1140,12 @@ def find_ecosystems(
         dir_name, filename = split(file.decode("utf-8"))  # Use fsdecode()?
         if ignored(dir_name):
             continue
-        match = ECOSYSTEM_RE.fullmatch(filename)
-        if match:
-            # for debugging: print(f"{filename} -> {match}", file=sys.stderr)
+        if match := ECOSYSTEM_RE2.fullmatch(filename):
+            # debug print(f"ECOS: {filename} -> {match}", file=sys.stderr)
             for key, val in match.groupdict().items():
                 if val is not None:
                     ecosystems[join("/", dir_name)].add(key.replace("_", "-"))
-        if DOT_YAML_RE.search(filename.lower()) and dir_name == workflows:
+        if DOT_YML_RE.search(filename.lower()) and dir_name == workflows:
             ecosystems["/"].add(fsdecode(GITHUB_ACTIONS))
     if not any_files:
         msg = f"'{fsdecode(path)}' has no files tracked by Git."
@@ -1110,6 +1169,8 @@ def update_dependabot_config(
     :returns: True if this function makes changes to the configuration.
     :raises ValueError: if configuration is invalid or is an unknown version.
 
+    >>> (yaml := YAML()).indent(mapping=2, sequence=4, offset=2)
+    >>> pp = lambda d: yaml.dump(d, sys.stdout)
     >>> test_conf = {}
     >>> ecos = {"/": {"npm"}}
     >>> dont_keep = lambda dir_path: False
@@ -1120,27 +1181,43 @@ def update_dependabot_config(
     >>> len(test_conf["updates"])
     1
     >>> list(test_conf["updates"][0].keys())
-    ['directory', 'package-ecosystem', 'schedule']
+    ['directory', 'package-ecosystem', 'schedule', 'cooldown']
     >>> update_dependabot_config(test_conf, ecos, dont_keep)
     False
     >>> ecos2 = {
     ...     "/": {"pip"},
     ...     "/test": {"npm"},
     ...     "schedule": {"interval": "monthly"},
+    ...     "cooldown": {"default-days": 7},
     ... }
     >>> update_dependabot_config(test_conf, ecos2, dont_keep)
     True
-    >>> test_conf["updates"][1]
-    {'directory': '/test', 'package-ecosystem': 'npm', 'schedule': {'interval': 'monthly'}}
+    >>> pp(test_conf["updates"][1])
+    directory: /test
+    package-ecosystem: npm
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
     >>> ecos3 = {"/": {"pub"}}
     >>> exclusions = Exclusions(keys=["kept"])
     >>> exclusions.add("kept", "/tes*")
     >>> update_dependabot_config(test_conf, ecos3, exclusions.matcher("kept"))
     True
-    >>> test_conf["updates"][0]
-    {'directory': '/test', 'package-ecosystem': 'npm', 'schedule': {'interval': 'monthly'}}
-    >>> test_conf["updates"][1]
-    {'directory': '/', 'package-ecosystem': 'pub', 'schedule': {'interval': 'monthly'}}
+    >>> pp(test_conf["updates"][0])
+    directory: /test
+    package-ecosystem: npm
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    >>> pp(test_conf["updates"][1])
+    directory: /
+    package-ecosystem: pub
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
     >>> len(test_conf["updates"])
     2
     """
@@ -1251,11 +1328,23 @@ def create_dependabot_config(ecosystems: dict[str, set]) -> list[dict]:
     :param ecosystems: mapping of folder paths to package ecosystem names.
     :returns: list of updates entries for parsed YAML Dependabot configuration.
 
+    >>> (yaml := YAML()).indent(mapping=2, sequence=4, offset=2)
+    >>> pp = lambda d: yaml.dump(d, sys.stdout)
     >>> updates = create_dependabot_config({"/test": {"npm", "docker"}})
-    >>> updates[0]
-    {'directory': '/test', 'package-ecosystem': 'docker', 'schedule': {'interval': 'monthly'}}
-    >>> updates[1]
-    {'directory': '/test', 'package-ecosystem': 'npm', 'schedule': {'interval': 'monthly'}}
+    >>> pp(updates[0])
+    directory: /test
+    package-ecosystem: docker
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    >>> pp(updates[1])
+    directory: /test
+    package-ecosystem: npm
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
     """
     config: dict[str, list[dict]] = {"updates": []}
     for directory, ecosystem_list in sorted(ecosystems.items()):
@@ -1348,16 +1437,24 @@ def add_conf(config: dict, folder: str, eco: str) -> None:
     :param folder: directory for Dependabot checks.
     :param eco: package ecosystem type.
 
+    >>> (yaml := YAML()).indent(mapping=2, sequence=4, offset=2)
+    >>> pp = lambda d: yaml.dump(d, sys.stdout)
     >>> conf = {"updates": []}
     >>> add_conf(conf, "/", "pub")
-    >>> conf["updates"]
-    [{'directory': '/', 'package-ecosystem': 'pub', 'schedule': {'interval': 'monthly'}}]
+    >>> pp(conf["updates"])
+      - directory: /
+        package-ecosystem: pub
+        schedule:
+          interval: monthly
+        cooldown:
+          default-days: 7
     """
     config["updates"].append(
         {
             "directory": folder,
             "package-ecosystem": eco,
             "schedule": {"interval": DEFAULT_INTERVAL},
+            "cooldown": {"default-days": DEFAULT_DAYS},
         }
     )
 
@@ -1391,8 +1488,8 @@ def update_reliabot_file_pattern(hook: CommentedMap) -> bool:
     :returns: True if it updates the hook, otherwise False.
     :raises KeyError: if the hook lacks 'id' or 'files'.
     """
-    if hook["id"] == "reliabot" and hook["files"] != ECOSYSTEM_PATHS_RE:
-        hook["files"] = ECOSYSTEM_PATHS_RE
+    if hook["id"] == "reliabot" and hook["files"] != ECOSYSTEM_PATHS_PCRE:
+        hook["files"] = ECOSYSTEM_PATHS_PCRE
         return True
     return False
 
@@ -1406,10 +1503,10 @@ def update_pre_commit_file_patterns(config_file: TextIO) -> bool:
     :raises KeyError: if list lacks 'id', map lacks 'repos', 'repo' or 'hooks'.
 
     >>> import re as pcre  # Python PCRE needed for (?x) in YAML configs.
-    >>> _ = pcre.compile(ECOSYSTEM_PATHS_RE)
-    >>> ECOSYSTEM_FILE_ACTIONS in ECOSYSTEM_PATHS_RE
+    >>> _ = pcre.compile(ECOSYSTEM_PATHS_PCRE)
+    >>> ECOSYSTEM_FILE_ACTIONS in ECOSYSTEM_PATHS_PCRE
     True
-    >>> "?P<" not in ECOSYSTEM_PATHS_RE  # Ensure it doesn't have named groups.
+    >>> "?P<" not in ECOSYSTEM_PATHS_PCRE  # Ensure it doesn't have named groups.
     True
     >>> minimal = StringIO("- id: something-else\n")
     >>> update_pre_commit_file_patterns(minimal)
@@ -1709,6 +1806,8 @@ False
 ...     lines.append("  package-ecosystem: npm")
 ...     lines.append("  schedule:")
 ...     lines.append("    interval: monthly")
+...     lines.append("  cooldown:")
+...     lines.append("    default-days: 7")
 ...     valid_target = "\n".join(lines)
 ...     _ = tf.write(valid_target)
 >>> os.symlink("../../target.yml", badlink)
@@ -1815,7 +1914,7 @@ TypeError: string indices must be integers, not 'str'
 ...   config_str = StringIO(hook)
 ...   print(f"    update: {update_pre_commit_file_patterns(config_str)}")
 ...   result = config_str.getvalue()
-...   print(f"    regex-seen: {ECOSYSTEM_PATHS_RE[:10] in result}")
+...   print(f"    regex-seen: {ECOSYSTEM_PATHS_PCRE[:10] in result}")
 ...   print(f"    must-replace: {'MUST_REPLACE' not in result}")
 ...   print(f"    must-not-remove: {'MUST_NOT_REMOVE' in result}")
 # pre-commit-hooks.yaml

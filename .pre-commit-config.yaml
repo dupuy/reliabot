@@ -59,23 +59,43 @@ repos:
       # prettier-ignore
       - files: >-
           (?ix)(^|/)(
+            apm[.]yml|
+            MODULE[.]bazel|WORKSPACE(?:[.]bazel)?|
             bun[.]lock|
-            gem(s[.]rb|file)|[\w.-]*[.]gemspec|
-            cargo[.]toml|
+            Gemfile(?:[.]lock)?|gems[.](?:rb|locked)|[\w.-]*[.]gemspec|
+            Cargo[.]toml|
             composer[.]json|
-            (?i:[\w.-]*dockerfile[\w.-]*|values[\w.-]*[.]ya?ml)|
-            elm(-package)?[.]json|
-            action[.]yml|
+            (?:environment|recipe)[.]ya?ml|
+            deno[.]jsonc?|
+            [.]?devcontainer[.]json|
+            [\w.-]*(?:docker|container)file[\w.-]*|
+            (?:docker-)?compose(?:-[\w.-]+)?(?:[.][\w-]+)?[.]ya?ml|
+            global[.]json|
+            elm(?:-package)?[.]json|
+            action[.]ya?ml|
             [.]gitmodules|
-            go[.]mod|
-            build[.]gradle([.]kts)?|
-            mix[.](exs|lock)|
+            go[.](?:mod|work)|
+            build[.]gradle(?:[.]kts)?|gradle[.]lockfile|libs[.]versions[.]toml|
+            Chart[.](?:yaml|lock)|charts/|
+            (?:Julia)?(?:Project|Manifest)(?:-[\w.-]+)?[.]toml|
             pom[.]xml|
+            mix[.](?:exs|lock)|
+            flake[.]lock|
             package[.]json|
-            nuget[.]config|\w[\w.-]*[.](?:[cf]s|vb)proj|
-            requirements[.]txt|pyproject[.]toml|
+            Directory[.]Build[.](?:props|targets)Directory[.]Packages[.]props|
+            dotnet-tools[.]json|NuGet.Config|
+            packages[.](?:config|lock[.]json)|[\w.-]+[.](?:cs|fs|vb)proj|
+            \w[\w.-]*[.]tofu|[.]opentofu-version|[.]tofurc|tofu[.]rc|
+            Pipfile(?:[.]lock)?|pyproject[.]toml|
+            requirements(?:-[\w.-]+)?[.](?:txt|in)|setup[.]py|
+            [.]pre-commit(?:-config)?[.]ya?ml|
             pubspec[.]yaml|
-            \w[\w.-]*[.](?:hcl|tf)|
+            rust-toolchain(?:[.]toml)?|
+            build[.]sbt|
+            Package[.](?:swift|resolved)|
+            \w[\w.-]*[.](?:hcl|tf)|[.]terraform[.]lock[.]hcl|
+            uv[.]lock|
+            vcpkg(?:-configuration)?[.]json|
             [.]github/workflows/[^/]*[.]ya?ml|
             [.]github/dependabot[.]yml
             )$

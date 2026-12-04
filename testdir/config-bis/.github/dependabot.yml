@@ -1,0 +1,67 @@
+---
+# reliabot: mapping=2 offset=2 sequence=4
+
+# testdir/config-bis default-generated dependabot configuration
+
+version: 2
+updates:
+  - directory: /bazel
+    package-ecosystem: bazel
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /bun
+    package-ecosystem: bun
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /bundler
+    package-ecosystem: bundler
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /docker
+    package-ecosystem: docker
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /gradle
+    package-ecosystem: gradle
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /npm
+    package-ecosystem: npm
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /nuget
+    package-ecosystem: nuget
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /opentofu
+    package-ecosystem: opentofu
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /pip
+    package-ecosystem: pip
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /swift
+    package-ecosystem: swift
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7

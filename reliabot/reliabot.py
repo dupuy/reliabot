@@ -259,7 +259,7 @@ E_XTRA = r"([.-]\w+)*"
 # https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories
 # More ecosystem support (including beta ones) and filenames may be seen at
 # https://github.com/search?q=org:dependabot+required_files_message&type=code,
-# which also shows ones whose source folders don't match their names, like
+# which also shows ones whose source directories don't match their names, like
 # https://github.com/search?q=org:dependabot+path:GIT_SUBMODULES+required_files_message&type=code
 
 
@@ -309,7 +309,6 @@ ECOS = no_capture(
         ),
         "helm": (
             r"Chart[.](yaml|lock)"  # lockfiles for versioning-strategy
-            r"|charts/"  # TODO: match *.yaml in subfolders with Helm config?
         ),
         "julia": rf"(Julia)?Project{E_XTRA}[.]toml",
         "maven": r"pom[.]xml",
@@ -356,7 +355,7 @@ ECOS = no_capture(
         "pub": r"pubspec[.](lock|yaml)",  # lockfile for versioning-strategy
         "rust_toolchain": r"rust-toolchain([.]toml)?",
         "sbt": r"build[.]sbt",
-        "swift": r"Package[.](swift|resolved)",  # may match in subfolder
+        "swift": r"Package[.](swift|resolved)",  # may match in subdirectory
         "terraform": (
             rf"{E_BASE}(hcl|tf)"
             r"|[.]terraform[.]lock[.]hcl"  # for confirmation if only .hcl
@@ -477,12 +476,12 @@ def validate_suppressions(suppresses: dict[str, str]) -> dict[str, str]:
         return {}  # never reached, just for type-safety
 
 
-# Ecosystems that, when detected in a folder, suppress another one there.
+# Ecosystems that suppress others when detected in the same directory.
 SUPPRESSES = validate_suppressions(
     {"bun": "npm", "opentofu": "terraform", "uv": "pip"}
 )
 
-# Lockfiles (lowercase) whose ecosystem covers the subfolders of their folder.
+# Lockfiles (lowercase) whose ecosystem covers the subdirs of their directory.
 BUNDLE_LOCKFILES = {
     "bun.lock": "bun",
     "cargo.lock": "cargo",
@@ -923,7 +922,7 @@ def check_git_repository(path: bytes) -> None:
     the same way as an ordinary `.git` directory.
 
     :param path: filesystem path.
-    :raises RuntimeError: if path isn't a folder with a `.git` sub-folder, or
+    :raises RuntimeError: if path that doesn't have a `.git` subdirectory, or
         a `.git` file pointing to one (as in a Git worktree).
 
     >>> check_git_repository(join(TESTDIR, b"git/"))
@@ -1150,11 +1149,11 @@ class Exclusions:
             path_spec = path_spec[1:]  # Strip leading "/" before path.
         elif path_spec.startswith("./"):
             path_spec = path_spec[2:]  # Strip leading "./" before path.
-        if path_spec.endswith("*"):  # Trailing '*' is a general prefix match.
+        if path_spec.endswith("*"):  # Trailing '*' is a general prefix.
             path_spec = path_spec[: len(path_spec) - 1]
             self.prefix[key].add(path_spec)
             return  # Paths ending in '*' only match as prefix, not exactly.
-        if path_spec.endswith("/"):  # Trailing '/' is a dir prefix match.
+        if path_spec.endswith("/"):  # Trailing '/' is a directory prefix.
             self.prefix[key].add(path_spec)
             path_spec = path_spec[: len(path_spec) - 1]
         self.match[key].add(path_spec)
@@ -1208,33 +1207,33 @@ def devcontainer_dir(dir_name: str) -> str:
     return dir_name
 
 
-def config_dir_for(dir_name: str, filename: str, eco: str) -> str:
+def config_dir_for(eco: str, dir_name: str, filename: str) -> str:
     """Get the directory to configure for a file found by an ecosystem.
 
+    :param eco: package ecosystem name.
     :param dir_name: relative path of the directory with the file.
     :param filename: name of the file.
-    :param eco: package ecosystem name.
     :returns: relative path of the directory to configure.
 
     >>> config_dir_for(
-    ...     "app/.devcontainer", "devcontainer.json", "devcontainers"
+    ...     "devcontainers", "app/.devcontainer", "devcontainer.json"
     ... )
     'app'
-    >>> config_dir_for("app/gradle", "libs.versions.toml", "gradle")
+    >>> config_dir_for("gradle", "app/gradle", "libs.versions.toml")
     'app'
-    >>> config_dir_for("app/gradle", "build.gradle", "gradle")
+    >>> config_dir_for("gradle", "app/gradle", "build.gradle")
     'app/gradle'
     >>> config_dir_for(
+    ...     "swift",
     ...     "a/X.xcodeproj/project.xcworkspace/xcshareddata/swiftpm",
     ...     "Package.resolved",
-    ...     "swift",
     ... )
     'a'
     >>> config_dir_for(
-    ...     "X.xcworkspace/xcshareddata/swiftpm", "Package.resolved", "swift"
+    ...     "swift", "X.xcworkspace/xcshareddata/swiftpm", "Package.resolved"
     ... )
     ''
-    >>> config_dir_for("a/swiftpm", "Package.resolved", "swift")
+    >>> config_dir_for("swift", "a/swiftpm", "Package.resolved")
     'a/swiftpm'
     """
     parts = dir_name.split("/")
@@ -1250,15 +1249,15 @@ def config_dir_for(dir_name: str, filename: str, eco: str) -> str:
     return dir_name
 
 
-def bundle_subfolders(
+def bundle_subdirs(
     ecosystems: dict[str, set[str]], locks: dict[str, set[str]]
 ) -> None:
-    """Remove entries covered by a lockfile in a parent folder.
+    """Remove entries covered by a lockfile in a parent directory.
 
-    A subfolder with its own lockfile for an ecosystem keeps its entry.
+    A subdir with its own lockfile for an ecosystem keeps its entry.
 
-    :param ecosystems: map of folder paths to ecosystem names, modified.
-    :param locks: map of folder paths to ecosystems with a lockfile there.
+    :param ecosystems: map of paths to ecosystem names, modified.
+    :param locks: map of paths with a lockfile to ecosystems.
 
     >>> found = {
     ...     "/": {"bun"},
@@ -1267,19 +1266,19 @@ def bundle_subfolders(
     ...     "/b/c": {"npm"},
     ...     "/d": {"npm"},
     ... }
-    >>> bundle_subfolders(found, {"/": {"bun"}, "/d": {"npm"}})
-    >>> {folder: sorted(names) for folder, names in found.items()}
+    >>> bundle_subdirs(found, {"/": {"bun"}, "/d": {"npm"}})
+    >>> {subdir: sorted(names) for subdir, names in found.items()}
     {'/': ['bun'], '/b': ['docker'], '/d': ['npm']}
     """
-    for folder, names in ecosystems.items():
-        own = locks.get(folder, set())
-        parent = folder
+    for subdir, names in ecosystems.items():
+        own = locks.get(subdir, set())
+        parent = subdir
         while parent != "/":
             parent = dirname(parent)
             for eco in locks.get(parent, ()):
                 names.difference_update({eco, SUPPRESSES.get(eco)} - own)
-    for folder in [path for path, names in ecosystems.items() if not names]:
-        del ecosystems[folder]
+    for subdir in [path for path, names in ecosystems.items() if not names]:
+        del ecosystems[subdir]
 
 
 def find_ecosystems(
@@ -1287,8 +1286,8 @@ def find_ecosystems(
 ) -> dict[str, set[str]]:
     """Find all Dependabot ecosystems in a Git repository.
 
-    :param path: Git repository (parent of `.git` directory) folder path.
-    :param ignored: Matching function that returns whether dir path is ignored.
+    :param path: Git repository (parent of `.git` directory) path.
+    :param ignored: Matching function that returns whether a path is ignored.
     :returns: A map of relative directory paths to sets of ecosystem types.
 
     >>> ECOSYSTEM_RE2 is not None  # Regex fail check for FAIL_FAST self-test
@@ -1315,10 +1314,10 @@ def find_ecosystems(
                 if val is None:
                     continue
                 eco = key.replace("_", "-")
-                folder = config_dir_for(dir_name, filename, eco)
-                if folder != dir_name and ignored(folder):
+                subdir = config_dir_for(eco, dir_name, filename)
+                if subdir != dir_name and ignored(subdir):
                     continue
-                ecosystems[join("/", folder)].add(eco)
+                ecosystems[join("/", subdir)].add(eco)
         if DOT_YML_RE.search(filename.lower()) and dir_name == workflows:
             ecosystems["/"].add(fsdecode(GITHUB_ACTIONS))
     if not any_files:
@@ -1333,7 +1332,7 @@ def find_ecosystems(
         for winner, loser in SUPPRESSES.items():
             if winner in all_names:
                 names.discard(loser)
-    bundle_subfolders(ecosystems, locks)
+    bundle_subdirs(ecosystems, locks)
     return ecosystems
 
 
@@ -1348,8 +1347,8 @@ def update_dependabot_config(
     removing entries only if not matched in keepers or found ecosystems.
 
     :param config: YAML object, with parsed YAML, comments, etc. for updating.
-    :param ecosystems: Mapping of folder paths to package ecosystem names.
-    :param kept: Matching function that returns whether dir path is kept.
+    :param ecosystems: Mapping of paths to package ecosystem names.
+    :param kept: Matching function that returns whether path is kept.
     :returns: True if this function makes changes to the configuration.
     :raises ValueError: if configuration is invalid or is an unknown version.
 
@@ -1431,10 +1430,10 @@ def update_dependabot_config(
                 obsolete.append(conf)
         # Separate removal loop necessary to avoid modifying live iterator.
         for conf in obsolete:
-            folder = conf["directory"]
+            subdir = conf["directory"]
             eco = conf["package-ecosystem"]
             confs.remove(conf)
-            dedup_warn(f"Removed obsolete '{eco}' entry in '{folder}'")
+            dedup_warn(f"Removed obsolete '{eco}' entry in '{subdir}'")
             changed = True
 
     except (KeyError, TypeError) as config_err:
@@ -1507,7 +1506,7 @@ def create_dependabot_config(ecosystems: dict[str, set]) -> list[dict]:
 
     TODO: Use a template mechanism for configuring each ecosystem type
 
-    :param ecosystems: mapping of folder paths to package ecosystem names.
+    :param ecosystems: mapping of paths to package ecosystem names.
     :returns: list of updates entries for parsed YAML Dependabot configuration.
 
     >>> (yaml := YAML()).indent(mapping=2, sequence=4, offset=2)
@@ -1593,22 +1592,22 @@ def reset(stream: TextIO) -> None:
     stream.truncate(0)
 
 
-def find_conf(update_confs: list[dict], folder: str, ecosystem: str) -> bool:
+def find_conf(update_confs: list[dict], subdir: str, ecosystem: str) -> bool:
     """Find any update config with matching name and directory.
 
     :param update_confs: list of Dependabot update configurations.
-    :param folder: directory name to match in update configuration.
+    :param subdir: directory name to match in update configuration.
     :param ecosystem: package-ecosystem name to match in update.
     :returns: True if a matching update configuration is found, else False.
     """
     for uc in update_confs:  # pylint: disable=invalid-name
-        if uc["package-ecosystem"] == ecosystem and uc["directory"] == folder:
+        if uc["package-ecosystem"] == ecosystem and uc["directory"] == subdir:
             return True
     return False
 
 
-def add_conf(config: dict, folder: str, eco: str) -> None:
-    """Add new Dependabot config updates entry for folder and ecosystem.
+def add_conf(config: dict, subdir: str, eco: str) -> None:
+    """Add new Dependabot config updates entry for directory and ecosystem.
 
     This adds the entry to the updates list unconditionally; caller should
     check first that this does not duplicate an existing entry.
@@ -1616,7 +1615,7 @@ def add_conf(config: dict, folder: str, eco: str) -> None:
     TODO: Add template support for additional configuration, like `assignees`.
 
     :param config: parsed Dependabot configuration.
-    :param folder: directory for Dependabot checks.
+    :param subdir: directory for Dependabot checks.
     :param eco: package ecosystem type.
 
     >>> (yaml := YAML()).indent(mapping=2, sequence=4, offset=2)
@@ -1633,7 +1632,7 @@ def add_conf(config: dict, folder: str, eco: str) -> None:
     """
     config["updates"].append(
         {
-            "directory": folder,
+            "directory": subdir,
             "package-ecosystem": eco,
             "schedule": {"interval": DEFAULT_INTERVAL},
             "cooldown": {"default-days": DEFAULT_DAYS},
@@ -1641,16 +1640,16 @@ def add_conf(config: dict, folder: str, eco: str) -> None:
     )
 
 
-def update_pre_commit_files(folder: str = ".") -> int:
-    """Update reliabot file patterns in folder's pre-commit configurations.
+def update_pre_commit_files(subdir: str = ".") -> int:
+    """Update reliabot file patterns in pre-commit configurations.
 
-    :param folder: path of folder containing `.pre-commit-{config,hooks}.yaml`.
+    :param subdir: directory containing `.pre-commit-{config,hooks}.yaml`.
     :returns: one (1) if files were updated, otherwise zero (0).
     """
     modified = 0
     config_files = [PRE_COMMIT_CONFIG, PRE_COMMIT_HOOKS]
     for file in config_files:
-        config_file = join(folder, file)
+        config_file = join(subdir, file)
         try:
             with open(config_file, "r+", encoding="utf-8") as pre_commit:
                 if update_pre_commit_file_patterns(pre_commit):
@@ -1677,7 +1676,7 @@ def update_reliabot_file_pattern(hook: CommentedMap) -> bool:
 
 
 def update_pre_commit_file_patterns(config_file: TextIO) -> bool:
-    r"""Update reliabot file patterns in folder's pre-commit configuration.
+    r"""Update reliabot file patterns in a pre-commit configuration file.
 
     :param config_file: configuration file text stream.
     :returns: True if the file was modified, otherwise False.
@@ -1922,20 +1921,20 @@ defaultdict(<class 'set'>, {'/': {'github-actions'}})
 >>> ecos["/"] == {"github-actions"}
 True
 
-Running on each fixture folder must not change its Dependabot config.
+Running on each fixture tree must not change its Dependabot config.
 
->>> for folder in (b"configured", b"config-alt", b"config-bis", b"config-ter"):
-...     top = join(TESTDIR, folder)
+>>> for tree in (b"configured", b"config-alt", b"config-bis", b"config-ter"):
+...     top = join(TESTDIR, tree)
 ...     conf = load_dependabot_config(join(top, GITHUB_DEPENDABOT))
 ...     want = {(u["directory"], u["package-ecosystem"]) for u in conf["updates"]}
 ...     found = find_ecosystems(top, dont_ignore)
 ...     got = {(path, eco) for path, names in found.items() for eco in names}
 ...     for path, eco in sorted(got - want):
-...         print(f"{fsdecode(folder)}: unwanted '{eco}' in {path}")
+...         print(f"{fsdecode(tree)}: unwanted '{eco}' in {path}")
 ...     for path, eco in sorted(want - got):
-...         print(f"{fsdecode(folder)}: missing '{eco}' in {path}")
+...         print(f"{fsdecode(tree)}: missing '{eco}' in {path}")
 ...     if update_dependabot_config(conf, found, dont_ignore):
-...         print(f"{fsdecode(folder)}: configuration would be updated")
+...         print(f"{fsdecode(tree)}: configuration would be updated")
 
 >>> ecos = find_ecosystems(join(TESTDIR, TEST_CONFIGURED), dont_ignore)
 >>> for key in ECOS:
@@ -1944,7 +1943,7 @@ Running on each fixture folder must not change its Dependabot config.
 ...     if eco not in ecos[subdir]:
 ...         print(f"'{eco}' not found in {subdir}")
 
-Check each fixture file, reporting any that don't match for their folder's
+Check each fixture file, reporting any that don't match for their directory's
 ecosystem (lockfiles, companion files, and names that should not match).
 
 >>> for config in ("configured", "config-alt", "config-bis", "config-ter"):

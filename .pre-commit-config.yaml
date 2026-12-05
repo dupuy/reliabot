@@ -76,7 +76,7 @@ repos:
             [.]gitmodules|
             go[.](?:mod|work)|
             build[.]gradle(?:[.]kts)?|gradle[.]lockfile|libs[.]versions[.]toml|
-            Chart[.](?:yaml|lock)|charts/|
+            Chart[.](?:yaml|lock)|
             (?:Julia)?Project(?:[.-]\w+)*[.]toml|
             pom[.]xml|
             mix[.](?:exs|lock)|

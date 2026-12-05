@@ -89,12 +89,6 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
-  - directory: /npm/packages/example
-    package-ecosystem: npm
-    schedule:
-      interval: monthly
-    cooldown:
-      default-days: 7
   - directory: /nuget
     package-ecosystem: nuget
     schedule:

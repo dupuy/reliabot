@@ -288,7 +288,7 @@ ECOS = no_capture(
             r"|gems[.](locked|rb)"
             rf"|{E_BASE}gemspec"
         ),
-        # TODO: Parent with .lock and (workspace) .toml bundles children
+        # Parent with .lock bundles children
         "cargo": r"Cargo[.](lock|toml)",  # also for versioning-strategy
         # TODO: ignore composer files under a vandor/ path - other ecos too?
         "composer": r"composer[.](lock|json)",  # also for versioning-strategy
@@ -313,10 +313,10 @@ ECOS = no_capture(
         ),
         "julia": rf"(Julia)?Project{E_XTRA}[.]toml",
         "maven": r"pom[.]xml",
-        # TODO: Parent with mix.lock bundles children
+        # Parent with mix.lock bundles children
         "mix": r"mix[.](exs|lock)",  # lockfiles also for versioning-strategy
         "nix": r"flake[.](lock|nix)",  # TODO: both files are required
-        # TODO: use lockfiles for bundling of children and versioning-strategy
+        # Lockfiles bundle children; TODO: use them for versioning-strategy
         "npm": (
             r"npm-shrinkwrap[.]json"
             r"|package(-lock)?[.]json"
@@ -362,7 +362,7 @@ ECOS = no_capture(
             r"|[.]terraform[.]lock[.]hcl"  # for confirmation if only .hcl
         ),
         # Detection of uv suppresses pip
-        # TODO: use lockfiles for bundling of children and versioning-strategy
+        # Lockfiles bundle children; TODO: use them for versioning-strategy
         "uv": r"uv[.]lock",
         "vcpkg": r"vcpkg(-configuration)?[.]json",
     }
@@ -481,6 +481,20 @@ def validate_suppressions(suppresses: dict[str, str]) -> dict[str, str]:
 SUPPRESSES = validate_suppressions(
     {"bun": "npm", "opentofu": "terraform", "uv": "pip"}
 )
+
+# Lockfiles (lowercase) whose ecosystem covers the subfolders of their folder.
+BUNDLE_LOCKFILES = {
+    "bun.lock": "bun",
+    "cargo.lock": "cargo",
+    "gemfile.lock": "bundler",
+    "gems.locked": "bundler",
+    "mix.lock": "mix",
+    "npm-shrinkwrap.json": "npm",
+    "package-lock.json": "npm",
+    "pnpm-lock.yaml": "npm",
+    "uv.lock": "uv",
+    "yarn.lock": "npm",
+}
 
 TESTDIR = b"testdir"  # dead:disable
 TEST_CONFIGURED = b"configured"  # dead:disable
@@ -792,6 +806,7 @@ def _run(optargv: list[str] | None) -> int:
             modified = True
             action = "write"
             dedup_warn(f"{update_status} '{d_name}'...")
+            os.makedirs(dirname(dconf), exist_ok=True)
             if secure:
                 temp_dir = dirname(dconf) or b"."
                 temp_path = None
@@ -1193,6 +1208,80 @@ def devcontainer_dir(dir_name: str) -> str:
     return dir_name
 
 
+def config_dir_for(dir_name: str, filename: str, eco: str) -> str:
+    """Get the directory to configure for a file found by an ecosystem.
+
+    :param dir_name: relative path of the directory with the file.
+    :param filename: name of the file.
+    :param eco: package ecosystem name.
+    :returns: relative path of the directory to configure.
+
+    >>> config_dir_for(
+    ...     "app/.devcontainer", "devcontainer.json", "devcontainers"
+    ... )
+    'app'
+    >>> config_dir_for("app/gradle", "libs.versions.toml", "gradle")
+    'app'
+    >>> config_dir_for("app/gradle", "build.gradle", "gradle")
+    'app/gradle'
+    >>> config_dir_for(
+    ...     "a/X.xcodeproj/project.xcworkspace/xcshareddata/swiftpm",
+    ...     "Package.resolved",
+    ...     "swift",
+    ... )
+    'a'
+    >>> config_dir_for(
+    ...     "X.xcworkspace/xcshareddata/swiftpm", "Package.resolved", "swift"
+    ... )
+    ''
+    >>> config_dir_for("a/swiftpm", "Package.resolved", "swift")
+    'a/swiftpm'
+    """
+    parts = dir_name.split("/")
+    if eco == "devcontainers":
+        return devcontainer_dir(dir_name)
+    is_catalog = filename.lower() == "libs.versions.toml"
+    if eco == "gradle" and is_catalog and parts[-1] == "gradle":
+        return "/".join(parts[:-1])
+    if eco == "swift" and parts[-2:] == ["xcshareddata", "swiftpm"]:
+        for index, part in enumerate(parts):
+            if part.endswith((".xcodeproj", ".xcworkspace")):
+                return "/".join(parts[:index])
+    return dir_name
+
+
+def bundle_subfolders(
+    ecosystems: dict[str, set[str]], locks: dict[str, set[str]]
+) -> None:
+    """Remove entries covered by a lockfile in a parent folder.
+
+    A subfolder with its own lockfile for an ecosystem keeps its entry.
+
+    :param ecosystems: map of folder paths to ecosystem names, modified.
+    :param locks: map of folder paths to ecosystems with a lockfile there.
+
+    >>> found = {
+    ...     "/": {"bun"},
+    ...     "/a": {"npm"},
+    ...     "/b": {"npm", "docker"},
+    ...     "/b/c": {"npm"},
+    ...     "/d": {"npm"},
+    ... }
+    >>> bundle_subfolders(found, {"/": {"bun"}, "/d": {"npm"}})
+    >>> {folder: sorted(names) for folder, names in found.items()}
+    {'/': ['bun'], '/b': ['docker'], '/d': ['npm']}
+    """
+    for folder, names in ecosystems.items():
+        own = locks.get(folder, set())
+        parent = folder
+        while parent != "/":
+            parent = dirname(parent)
+            for eco in locks.get(parent, ()):
+                names.difference_update({eco, SUPPRESSES.get(eco)} - own)
+    for folder in [path for path, names in ecosystems.items() if not names]:
+        del ecosystems[folder]
+
+
 def find_ecosystems(
     path: bytes, ignored: Callable[[str], bool]
 ) -> dict[str, set[str]]:
@@ -1210,6 +1299,7 @@ def find_ecosystems(
     defaultdict(<class 'set'>, {'/': {'github-actions'}, ...})
     """
     ecosystems = defaultdict(set)
+    locks = defaultdict(set)
     workflows = GITHUB_WORKFLOWS.decode("utf-8")
     any_files = False
     for file in subprocess.check_output(GIT_LS, cwd=path).splitlines():
@@ -1217,17 +1307,17 @@ def find_ecosystems(
         dir_name, filename = split(file.decode("utf-8"))  # Use fsdecode()?
         if ignored(dir_name):
             continue
+        if lock_eco := BUNDLE_LOCKFILES.get(filename.lower()):
+            locks[join("/", dir_name)].add(lock_eco)
         if match := ECOSYSTEM_RE2.fullmatch(filename):
             # debug print(f"ECOS: {filename} -> {match}", file=sys.stderr)
             for key, val in match.groupdict().items():
                 if val is None:
                     continue
                 eco = key.replace("_", "-")
-                folder = dir_name
-                if eco == "devcontainers":
-                    folder = devcontainer_dir(dir_name)
-                    if folder != dir_name and ignored(folder):
-                        continue
+                folder = config_dir_for(dir_name, filename, eco)
+                if folder != dir_name and ignored(folder):
+                    continue
                 ecosystems[join("/", folder)].add(eco)
         if DOT_YML_RE.search(filename.lower()) and dir_name == workflows:
             ecosystems["/"].add(fsdecode(GITHUB_ACTIONS))
@@ -1243,6 +1333,7 @@ def find_ecosystems(
         for winner, loser in SUPPRESSES.items():
             if winner in all_names:
                 names.discard(loser)
+    bundle_subfolders(ecosystems, locks)
     return ecosystems
 
 
@@ -1974,6 +2065,20 @@ True
 True
 >>> os.unlink(badlink)
 >>> os.unlink(target_file)
+>>> env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+>>> for options in ([], ["--insecure"]):  # A missing .github gets created.
+...     with tempfile.TemporaryDirectory() as repo:
+...         _ = subprocess.check_output(["git", "init", "-q", repo], env=env)
+...         open(join(repo, "package.json"), "w").close()
+...         add = ["git", "-C", repo, "add", "package.json"]
+...         _ = subprocess.check_output(add, env=env)
+...         result = main(["reliabot", *options, repo])
+...         print(result, exists(join(repo, ".github", "dependabot.yml")))
+... # doctest: +ELLIPSIS
+Creating '.../.github/dependabot.yml'...
+0 True
+Creating '.../.github/dependabot.yml'...
+0 True
 >>> invalid_file = "testdir/github/.github/dependabot.yml"
 >>> bad_yaml = "secret_password_12345: {invalid_yaml\n"
 >>> with open(invalid_file, "w", encoding="utf-8") as f:

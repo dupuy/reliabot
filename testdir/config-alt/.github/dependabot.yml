@@ -1,0 +1,122 @@
+---
+# reliabot: mapping=2 offset=2 sequence=4
+
+# testdir/config-alt default-generated dependabot configuration
+
+version: 2
+updates:
+  - directory: /bazel
+    package-ecosystem: bazel
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /bun
+    package-ecosystem: bun
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /bundler
+    package-ecosystem: bundler
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /cargo
+    package-ecosystem: cargo
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /conda
+    package-ecosystem: conda
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /deno
+    package-ecosystem: deno
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /devcontainers
+    package-ecosystem: devcontainers
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /docker
+    package-ecosystem: docker
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /docker-compose
+    package-ecosystem: docker-compose
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /github-actions
+    package-ecosystem: github-actions
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /gomod
+    package-ecosystem: gomod
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /julia
+    package-ecosystem: julia
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /mix
+    package-ecosystem: mix
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /npm
+    package-ecosystem: npm
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /nuget
+    package-ecosystem: nuget
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /opentofu
+    package-ecosystem: opentofu
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /pip
+    package-ecosystem: pip
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory:
+      /swift
+    package-ecosystem: swift
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+  - directory: /uv
+    package-ecosystem: uv
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7

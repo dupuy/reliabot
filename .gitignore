@@ -4,6 +4,9 @@
 /.run/
 ci/.bootstrap
 
+# Antigravity
+skills/system/run-workflow
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

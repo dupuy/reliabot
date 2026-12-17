@@ -108,8 +108,7 @@ major minor patch prerelease release: \
 	  >>"$${CHANGELOG}" &&                                             \
 	ln -sf "$${CHANGELOG}" CHANGELOG.md
 	git add pyproject.toml docs/CHANGELOG-*.md CHANGELOG.md
-	pre-commit run poetry-lock
-	git add poetry.lock
+	pre-commit run poetry-lock || git add poetry.lock
 	@TITLE="chore(release): reliabot `$(VERSION_TAG)`" &&                \
 	NOTES_TMP="docs/notes-$${PPID}~" &&                                  \
 	echo "$${TITLE}" > "$${NOTES_TMP}.msg" &&                            \

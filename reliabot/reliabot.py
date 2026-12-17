@@ -71,7 +71,7 @@ from os.path import (
     normpath,
     split,
 )
-from typing import IO, TYPE_CHECKING, Any, TextIO
+from typing import IO, TYPE_CHECKING, Any, NamedTuple, TextIO
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Iterator
@@ -481,19 +481,101 @@ SUPPRESSES = validate_suppressions(
     {"bun": "npm", "opentofu": "terraform", "uv": "pip"}
 )
 
-# Lockfiles (lowercase) whose ecosystem covers the subdirs of their directory.
-BUNDLE_LOCKFILES = {
-    "bun.lock": "bun",
-    "cargo.lock": "cargo",
-    "gemfile.lock": "bundler",
-    "gems.locked": "bundler",
-    "mix.lock": "mix",
-    "npm-shrinkwrap.json": "npm",
-    "package-lock.json": "npm",
-    "pnpm-lock.yaml": "npm",
-    "uv.lock": "uv",
-    "yarn.lock": "npm",
-}
+
+class BundleRule(NamedTuple):
+    """Files in a parent directory that cover subdirectories of an ecosystem.
+
+    A directory covers its subdirectories when it has every file in at least
+    one of the `roots` sets. Covered subdirectories lose the ecosystem unless
+    they have at least one of the `own` files. File names are lowercase, as
+    matching is case-insensitive; a name with `/` is relative to the directory.
+    """
+
+    eco: str  # Ecosystem suppressed in covered subdirectories.
+    roots: tuple[frozenset[str], ...]  # Alternative sets of parent files.
+    own: frozenset[str]  # Subdirectory files that keep its own entry.
+
+
+def bundle_rule(
+    eco: str,
+    roots: Iterable[Iterable[str]],
+    own: Iterable[str] = (),
+) -> BundleRule:
+    """Make a BundleRule from plain collections of file names.
+
+    >>> rule = bundle_rule("cargo", [["a.toml", "a.lock"]], ["a.lock"])
+    >>> rule.eco
+    'cargo'
+    >>> rule.roots == ({"a.toml", "a.lock"},), rule.own == {"a.lock"}
+    (True, True)
+    """
+    return BundleRule(
+        eco, tuple(frozenset(root) for root in roots), frozenset(own)
+    )
+
+
+# Parent directories that cover subdirectories; see MULTI-PACKAGE.md.
+# TODO: read the parent's manifest to confirm that it configures a workspace:
+# "workspaces" in package.json, [workspace] in Cargo.toml, apps_path in
+# mix.exs, workspace: in pubspec.yaml, [tool.uv.workspace] in pyproject.toml.
+# TODO: warn about `npm-shrinkwrap.json`, which Dependabot doesn't support, so
+# it is neither a root nor an own file for `npm` (it still matches ECOS["npm"]).
+BUNDLE_RULES = (
+    # Subdirectories with just `*.gemspec` files (nested path gems) are covered.
+    bundle_rule(
+        "bundler",
+        [{"gemfile", "gemfile.lock"}, {"gems.rb", "gems.locked"}],
+        own=["gemfile", "gemfile.lock", "gems.locked", "gems.rb"],
+    ),
+    bundle_rule("cargo", [{"cargo.toml", "cargo.lock"}], own=["cargo.lock"]),
+    bundle_rule("gomod", [{"go.work"}], own=["go.sum"]),
+    bundle_rule(
+        "gradle",
+        [
+            {"settings.gradle", "gradle/libs.versions.toml"},
+            {"settings.gradle.kts", "gradle/libs.versions.toml"},
+        ],
+    ),
+    bundle_rule("maven", [{"pom.xml"}]),
+    bundle_rule("mix", [{"mix.exs", "mix.lock"}], own=["mix.lock"]),
+    bundle_rule(
+        "npm",
+        [
+            {"package.json", "bun.lock"},
+            {"package.json", "package-lock.json"},
+            {"package.json", "yarn.lock"},
+            {"pnpm-workspace.yaml", "pnpm-lock.yaml"},
+        ],
+        own=[
+            "bun.lock",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+        ],
+    ),
+    bundle_rule("nuget", [{"directory.packages.props"}]),
+    bundle_rule(
+        "pip",
+        [{"pyproject.toml", "uv.lock"}],
+        own=[
+            "pdm.lock",
+            "pipfile.lock",
+            "poetry.lock",
+            "pylock.toml",
+            "uv.lock",
+        ],
+    ),
+    bundle_rule(
+        "pub", [{"pubspec.yaml", "pubspec.lock"}], own=["pubspec.lock"]
+    ),
+)
+
+# Lowercase names of all files in BUNDLE_RULES, for find_ecosystems() to track.
+BUNDLE_FILES = frozenset(
+    basename(name)
+    for rule in BUNDLE_RULES
+    for name in (*rule.own, *(name for root in rule.roots for name in root))
+)
 
 TESTDIR = b"testdir"  # dead:disable
 TEST_CONFIGURED = b"configured"  # dead:disable
@@ -1249,34 +1331,143 @@ def config_dir_for(eco: str, dir_name: str, filename: str) -> str:
     return dir_name
 
 
-def bundle_subdirs(
-    ecosystems: dict[str, set[str]], locks: dict[str, set[str]]
-) -> None:
-    """Remove entries covered by a lockfile in a parent directory.
+def parent_dirs(dir_path: str) -> Iterator[str]:
+    """Generate the parents of a directory, nearest first.
 
-    A subdir with its own lockfile for an ecosystem keeps its entry.
+    :param dir_path: absolute path of a directory, `/` for the root.
+    :returns: absolute paths of the parent, grandparent, up to the root `/`.
+
+    >>> list(parent_dirs("/a/b/c"))
+    ['/a/b', '/a', '/']
+    >>> list(parent_dirs("/a"))
+    ['/']
+    >>> list(parent_dirs("/"))
+    []
+    """
+    while dir_path != "/":
+        dir_path = dirname(dir_path)
+        yield dir_path
+
+
+def has_file(files: dict[str, set[str]], dir_path: str, name: str) -> bool:
+    """Check whether a directory has a file, named by a relative path.
+
+    :param files: map of directory paths to the names of files in them.
+    :param dir_path: absolute path of the directory to check.
+    :param name: file name, or path of the file relative to the directory.
+    :returns: True if the directory has the file, otherwise False.
+
+    >>> files = {"/": {"a.toml"}, "/b": {"c.toml"}, "/b/d": {"c.toml"}}
+    >>> has_file(files, "/", "a.toml"), has_file(files, "/", "c.toml")
+    (True, False)
+    >>> has_file(files, "/", "b/c.toml"), has_file(files, "/b", "d/c.toml")
+    (True, True)
+    >>> has_file(files, "/b/d", "d/c.toml")
+    False
+    """
+    subdir, filename = split(name)
+    if subdir:  # Not os.path.join(), as paths always use "/" (even on Windows)
+        dir_path = f"{dir_path.rstrip('/')}/{subdir}"
+    return filename in files.get(dir_path, ())
+
+
+def bundle_subdirs(
+    ecosystems: dict[str, set[str]], files: dict[str, set[str]]
+) -> None:
+    """Remove entries covered by a workspace or lockfile in a parent directory.
+
+    A parent covers a subdirectory for an ecosystem if it has all the files
+    in one of the roots of a BUNDLE_RULES entry for that ecosystem. A covered
+    subdirectory keeps its entry if it has one of that rule's own files, such
+    as its own lockfile. See MULTI-PACKAGE.md for the reasoning behind the
+    rules. Coverage depends only on `files`, not on the order of `ecosystems`.
 
     :param ecosystems: map of paths to ecosystem names, modified.
-    :param locks: map of paths with a lockfile to ecosystems.
+    :param files: map of paths to the BUNDLE_FILES (lowercase) in them.
+
+    >>> def bundled(found, files):
+    ...     bundle_subdirs(found, files)
+    ...     return {path: sorted(names) for path, names in found.items()}
+
+    A parent with `package.json` and a lockfile covers all its subdirectories
+    that don't have a lockfile of their own:
 
     >>> found = {
-    ...     "/": {"bun"},
+    ...     "/": {"npm"},
     ...     "/a": {"npm"},
     ...     "/b": {"npm", "docker"},
     ...     "/b/c": {"npm"},
     ...     "/d": {"npm"},
     ... }
-    >>> bundle_subdirs(found, {"/": {"bun"}, "/d": {"npm"}})
-    >>> {subdir: sorted(names) for subdir, names in found.items()}
-    {'/': ['bun'], '/b': ['docker'], '/d': ['npm']}
+    >>> files = {
+    ...     "/": {"package.json", "package-lock.json"},
+    ...     "/d": {"package.json", "yarn.lock"},
+    ... }
+    >>> bundled(found, files)
+    {'/': ['npm'], '/b': ['docker'], '/d': ['npm']}
+
+    A lockfile alone doesn't make a workspace root, `bun` needs `package.json`:
+
+    >>> found = {"/": {"bun"}, "/a": {"npm"}}
+    >>> bundled(found, {"/": {"bun.lock"}})
+    {'/': ['bun'], '/a': ['npm']}
+    >>> bundled(found, {"/": {"bun.lock", "package.json"}})
+    {'/': ['bun']}
+
+    Some rules need files in a subdirectory of the parent, and others have no
+    exceptions for subdirectories with their own files:
+
+    >>> found = {"/": {"gradle", "maven"}, "/a": {"gradle", "maven"}}
+    >>> bundled(found, {"/": {"settings.gradle", "pom.xml"}})
+    {'/': ['gradle', 'maven'], '/a': ['gradle']}
+    >>> found = {"/": {"gradle", "maven"}, "/a": {"gradle", "maven"}}
+    >>> files = {
+    ...     "/": {"settings.gradle.kts", "pom.xml"},
+    ...     "/gradle": {"libs.versions.toml"},
+    ...     "/a": {"pom.xml", "settings.gradle"},
+    ... }
+    >>> bundled(found, files)
+    {'/': ['gradle', 'maven']}
+
+    The ecosystem that is covered depends on the rule, not on the lockfile:
+
+    >>> found = {"/": {"uv"}, "/a": {"pip"}, "/b": {"pip"}, "/c": {"cargo"}}
+    >>> files = {"/": {"pyproject.toml", "uv.lock"}, "/b": {"poetry.lock"}}
+    >>> bundled(found, files)
+    {'/': ['uv'], '/b': ['pip'], '/c': ['cargo']}
+
+    Only subdirectories with just gemspecs are covered by a parent `Gemfile`:
+
+    >>> found = {"/": {"bundler"}, "/a": {"bundler"}, "/b": {"bundler"}}
+    >>> files = {"/": {"gemfile", "gemfile.lock"}, "/b": {"gemfile"}}
+    >>> bundled(found, files)
+    {'/': ['bundler'], '/b': ['bundler']}
+
+    Dependabot doesn't support `npm-shrinkwrap.json`, so it never counts:
+
+    >>> found = {"/": {"npm"}, "/a": {"npm"}, "/b": {"npm"}}
+    >>> files = {"/": {"package.json", "npm-shrinkwrap.json"}}
+    >>> bundled(found, files)
+    {'/': ['npm'], '/a': ['npm'], '/b': ['npm']}
+    >>> files = {
+    ...     "/": {"package.json", "yarn.lock"},
+    ...     "/b": {"npm-shrinkwrap.json"},
+    ... }
+    >>> bundled(found, files)
+    {'/': ['npm']}
     """
     for subdir, names in ecosystems.items():
-        own = locks.get(subdir, set())
-        parent = subdir
-        while parent != "/":
-            parent = dirname(parent)
-            for eco in locks.get(parent, ()):
-                names.difference_update({eco, SUPPRESSES.get(eco)} - own)
+        for rule in BUNDLE_RULES:
+            if rule.eco not in names:
+                continue
+            if any(has_file(files, subdir, name) for name in rule.own):
+                continue
+            if any(
+                all(has_file(files, parent, name) for name in root)
+                for parent in parent_dirs(subdir)
+                for root in rule.roots
+            ):
+                names.discard(rule.eco)
     for subdir in [path for path, names in ecosystems.items() if not names]:
         del ecosystems[subdir]
 
@@ -1298,7 +1489,7 @@ def find_ecosystems(
     defaultdict(<class 'set'>, {'/': {'github-actions'}, ...})
     """
     ecosystems = defaultdict(set)
-    locks = defaultdict(set)
+    files = defaultdict(set)  # Files that cover subdirectories (BUNDLE_FILES)
     workflows = GITHUB_WORKFLOWS.decode("utf-8")
     any_files = False
     for file in subprocess.check_output(GIT_LS, cwd=path).splitlines():
@@ -1306,8 +1497,8 @@ def find_ecosystems(
         dir_name, filename = split(file.decode("utf-8"))  # Use fsdecode()?
         if ignored(dir_name):
             continue
-        if lock_eco := BUNDLE_LOCKFILES.get(filename.lower()):
-            locks[join("/", dir_name)].add(lock_eco)
+        if (lower_name := filename.lower()) in BUNDLE_FILES:
+            files[join("/", dir_name)].add(lower_name)
         if match := ECOSYSTEM_RE2.fullmatch(filename):
             # debug print(f"ECOS: {filename} -> {match}", file=sys.stderr)
             for key, val in match.groupdict().items():
@@ -1332,7 +1523,7 @@ def find_ecosystems(
         for winner, loser in SUPPRESSES.items():
             if winner in all_names:
                 names.discard(loser)
-    bundle_subdirs(ecosystems, locks)
+    bundle_subdirs(ecosystems, files)
     return ecosystems
 
 

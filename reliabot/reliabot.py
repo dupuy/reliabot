@@ -1326,10 +1326,21 @@ def config_dir_for(eco: str, dir_name: str, filename: str) -> str:
     ''
     >>> config_dir_for("swift", "a/swiftpm", "Package.resolved")
     'a/swiftpm'
+    >>> config_dir_for("nuget", "app/.config", "dotnet-tools.json")
+    'app'
+    >>> config_dir_for("nuget", ".config", "dotnet-tools.json")
+    ''
+    >>> config_dir_for("nuget", ".config/app", "packages.config")
+    '.config/app'
+    >>> config_dir_for("npm", "app/.config", "package.json")
+    'app/.config'
     """
     parts = dir_name.split("/")
     if eco == "devcontainers":
         return devcontainer_dir(dir_name)
+    # Dependabot reads `.config/dotnet-tools.json` from the parent directory.
+    if eco == "nuget" and parts[-1].lower() == ".config":
+        return "/".join(parts[:-1])
     is_catalog = filename.lower() == "libs.versions.toml"
     if eco == "gradle" and is_catalog and parts[-1] == "gradle":
         return "/".join(parts[:-1])

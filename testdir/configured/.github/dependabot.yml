@@ -156,12 +156,6 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
-  - directory: /nuget/.config
-    package-ecosystem: nuget
-    schedule:
-      interval: monthly
-    cooldown:
-      default-days: 7
   - directory: /opentofu
     package-ecosystem: opentofu
     schedule:

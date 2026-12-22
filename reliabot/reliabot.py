@@ -2782,355 +2782,139 @@ True
 """,
     # Expected results were generated with Ruby 3.3.6, using
     # Dir.glob(pattern, File::FNM_DOTMATCH) and keeping only directories.
+    # Patterns are all 1 or 2 segments, plus enough of 3 segments to put each
+    # pair of segments together at least once.
     _GLOB_PATTERNS: r"""
 >>> paths = '''
 ... / /.github /.github/w /apps /apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y
 ... /lib /libs /libs/z /x /x/apps /x/apps/q
 ... '''.split()
->>> expected = {  # matched directories: patterns
-...     '''/ /.github /apps /lib /libs /x''':
-...     '''* **''',
-...     "":
-...     '''x? x[!2] apps/lib* */c a/* a/** a/x? a/lib* a/[al]* a/.* a/x[!2]
-...     x?/apps x?/* x?/** x?/a x?/x? x?/lib* x?/[al]* x?/{lib,apps} x?/.* x?/c
-...     x?/x[!2] lib*/apps lib*/a lib*/x? lib*/lib* lib*/[al]* lib*/{lib,apps}
-...     lib*/.* lib*/c lib*/x[!2] [al]*/apps [al]*/lib* [al]*/{lib,apps}
-...     [al]*/c {lib,apps}/lib* .*/a .*/x? .*/c .*/x[!2] c/* c/** c/x? c/lib*
-...     c/[al]* c/.* c/x[!2] x[!2]/apps x[!2]/* x[!2]/** x[!2]/a x[!2]/x?
-...     x[!2]/lib* x[!2]/[al]* x[!2]/{lib,apps} x[!2]/.* x[!2]/c x[!2]/x[!2]
-...     apps/apps/* apps/apps/** apps/apps/x? apps/apps/lib* apps/apps/[al]*
-...     apps/apps/.* apps/apps/x[!2] apps/*/apps apps/*/lib* apps/*/{lib,apps}
-...     apps/**/apps apps/**/lib* apps/**/{lib,apps} apps/a/x? apps/a/lib*
-...     apps/a/[al]* apps/a/x[!2] apps/x?/apps apps/x?/a apps/x?/x?
-...     apps/x?/lib* apps/x?/[al]* apps/x?/{lib,apps} apps/x?/.* apps/x?/c
-...     apps/x?/x[!2] apps/lib*/apps apps/lib*/* apps/lib*/** apps/lib*/a
-...     apps/lib*/x? apps/lib*/lib* apps/lib*/[al]* apps/lib*/{lib,apps}
-...     apps/lib*/.* apps/lib*/c apps/lib*/x[!2] apps/[al]*/apps apps/[al]*/a
-...     apps/[al]*/x? apps/[al]*/lib* apps/[al]*/[al]* apps/[al]*/{lib,apps}
-...     apps/[al]*/.* apps/[al]*/x[!2] apps/{lib,apps}/* apps/{lib,apps}/**
-...     apps/{lib,apps}/x? apps/{lib,apps}/lib* apps/{lib,apps}/[al]*
-...     apps/{lib,apps}/.* apps/{lib,apps}/x[!2] apps/.*/apps apps/.*/lib*
-...     apps/.*/{lib,apps} apps/.*/c apps/c/* apps/c/** apps/c/x? apps/c/lib*
-...     apps/c/[al]* apps/c/.* apps/c/x[!2] apps/x[!2]/apps apps/x[!2]/a
-...     apps/x[!2]/x? apps/x[!2]/lib* apps/x[!2]/[al]* apps/x[!2]/{lib,apps}
-...     apps/x[!2]/.* apps/x[!2]/c apps/x[!2]/x[!2] */apps/apps */apps/lib*
-...     */apps/{lib,apps} */apps/c */*/lib* */a/apps */a/a */a/x? */a/lib*
-...     */a/[al]* */a/{lib,apps} */a/.* */a/x[!2] */x?/apps */x?/a */x?/x?
-...     */x?/lib* */x?/[al]* */x?/{lib,apps} */x?/.* */x?/c */x?/x[!2]
-...     */lib*/apps */lib*/a */lib*/x? */lib*/lib* */lib*/[al]*
-...     */lib*/{lib,apps} */lib*/.* */lib*/c */lib*/x[!2] */[al]*/apps
-...     */[al]*/lib* */[al]*/{lib,apps} */{lib,apps}/apps */{lib,apps}/lib*
-...     */{lib,apps}/{lib,apps} */{lib,apps}/c */.*/apps */.*/a */.*/x?
-...     */.*/lib* */.*/[al]* */.*/{lib,apps} */.*/.* */.*/c */.*/x[!2] */c/apps
-...     */c/* */c/** */c/a */c/x? */c/lib* */c/[al]* */c/{lib,apps} */c/.*
-...     */c/c */c/x[!2] */x[!2]/apps */x[!2]/a */x[!2]/x? */x[!2]/lib*
-...     */x[!2]/[al]* */x[!2]/{lib,apps} */x[!2]/.* */x[!2]/c */x[!2]/x[!2]
-...     **/apps/apps **/apps/lib* **/apps/{lib,apps} **/apps/c **/a/apps **/a/a
-...     **/a/x? **/a/lib* **/a/[al]* **/a/{lib,apps} **/a/.* **/a/x[!2]
-...     **/x?/apps **/x?/a **/x?/x? **/x?/lib* **/x?/[al]* **/x?/{lib,apps}
-...     **/x?/.* **/x?/c **/x?/x[!2] **/lib*/apps **/lib*/a **/lib*/x?
-...     **/lib*/lib* **/lib*/[al]* **/lib*/{lib,apps} **/lib*/.* **/lib*/c
-...     **/lib*/x[!2] **/[al]*/apps **/[al]*/lib* **/[al]*/{lib,apps}
-...     **/{lib,apps}/apps **/{lib,apps}/lib* **/{lib,apps}/{lib,apps}
-...     **/{lib,apps}/c **/.*/a **/.*/x? **/.*/c **/.*/x[!2] **/c/apps **/c/*
-...     **/c/** **/c/a **/c/x? **/c/lib* **/c/[al]* **/c/{lib,apps} **/c/.*
-...     **/c/c **/c/x[!2] **/x[!2]/apps **/x[!2]/a **/x[!2]/x? **/x[!2]/lib*
-...     **/x[!2]/[al]* **/x[!2]/{lib,apps} **/x[!2]/.* **/x[!2]/c
-...     **/x[!2]/x[!2] a/apps/* a/apps/** a/apps/x? a/apps/lib* a/apps/[al]*
-...     a/apps/.* a/apps/x[!2] a/*/apps a/*/* a/*/** a/*/a a/*/x? a/*/lib*
-...     a/*/[al]* a/*/{lib,apps} a/*/.* a/*/c a/*/x[!2] a/**/apps a/**/*
-...     a/**/** a/**/a a/**/x? a/**/lib* a/**/[al]* a/**/{lib,apps} a/**/.*
-...     a/**/c a/**/x[!2] a/a/* a/a/** a/a/x? a/a/lib* a/a/[al]* a/a/.*
-...     a/a/x[!2] a/x?/apps a/x?/* a/x?/** a/x?/a a/x?/x? a/x?/lib* a/x?/[al]*
-...     a/x?/{lib,apps} a/x?/.* a/x?/c a/x?/x[!2] a/lib*/apps a/lib*/*
-...     a/lib*/** a/lib*/a a/lib*/x? a/lib*/lib* a/lib*/[al]* a/lib*/{lib,apps}
-...     a/lib*/.* a/lib*/c a/lib*/x[!2] a/[al]*/apps a/[al]*/* a/[al]*/**
-...     a/[al]*/a a/[al]*/x? a/[al]*/lib* a/[al]*/[al]* a/[al]*/{lib,apps}
-...     a/[al]*/.* a/[al]*/c a/[al]*/x[!2] a/{lib,apps}/* a/{lib,apps}/**
-...     a/{lib,apps}/x? a/{lib,apps}/lib* a/{lib,apps}/[al]* a/{lib,apps}/.*
-...     a/{lib,apps}/x[!2] a/.*/apps a/.*/* a/.*/** a/.*/a a/.*/x? a/.*/lib*
-...     a/.*/[al]* a/.*/{lib,apps} a/.*/.* a/.*/c a/.*/x[!2] a/c/* a/c/**
-...     a/c/x? a/c/lib* a/c/[al]* a/c/.* a/c/x[!2] a/x[!2]/apps a/x[!2]/*
-...     a/x[!2]/** a/x[!2]/a a/x[!2]/x? a/x[!2]/lib* a/x[!2]/[al]*
-...     a/x[!2]/{lib,apps} a/x[!2]/.* a/x[!2]/c a/x[!2]/x[!2] x?/apps/apps
-...     x?/apps/* x?/apps/** x?/apps/a x?/apps/x? x?/apps/lib* x?/apps/[al]*
-...     x?/apps/{lib,apps} x?/apps/.* x?/apps/c x?/apps/x[!2] x?/*/apps x?/*/*
-...     x?/*/** x?/*/a x?/*/x? x?/*/lib* x?/*/[al]* x?/*/{lib,apps} x?/*/.*
-...     x?/*/c x?/*/x[!2] x?/**/apps x?/**/* x?/**/** x?/**/a x?/**/x?
-...     x?/**/lib* x?/**/[al]* x?/**/{lib,apps} x?/**/.* x?/**/c x?/**/x[!2]
-...     x?/a/apps x?/a/* x?/a/** x?/a/a x?/a/x? x?/a/lib* x?/a/[al]*
-...     x?/a/{lib,apps} x?/a/.* x?/a/c x?/a/x[!2] x?/x?/apps x?/x?/* x?/x?/**
-...     x?/x?/a x?/x?/x? x?/x?/lib* x?/x?/[al]* x?/x?/{lib,apps} x?/x?/.*
-...     x?/x?/c x?/x?/x[!2] x?/lib*/apps x?/lib*/* x?/lib*/** x?/lib*/a
-...     x?/lib*/x? x?/lib*/lib* x?/lib*/[al]* x?/lib*/{lib,apps} x?/lib*/.*
-...     x?/lib*/c x?/lib*/x[!2] x?/[al]*/apps x?/[al]*/* x?/[al]*/** x?/[al]*/a
-...     x?/[al]*/x? x?/[al]*/lib* x?/[al]*/[al]* x?/[al]*/{lib,apps}
-...     x?/[al]*/.* x?/[al]*/c x?/[al]*/x[!2] x?/{lib,apps}/apps
-...     x?/{lib,apps}/* x?/{lib,apps}/** x?/{lib,apps}/a x?/{lib,apps}/x?
-...     x?/{lib,apps}/lib* x?/{lib,apps}/[al]* x?/{lib,apps}/{lib,apps}
-...     x?/{lib,apps}/.* x?/{lib,apps}/c x?/{lib,apps}/x[!2] x?/.*/apps x?/.*/*
-...     x?/.*/** x?/.*/a x?/.*/x? x?/.*/lib* x?/.*/[al]* x?/.*/{lib,apps}
-...     x?/.*/.* x?/.*/c x?/.*/x[!2] x?/c/apps x?/c/* x?/c/** x?/c/a x?/c/x?
-...     x?/c/lib* x?/c/[al]* x?/c/{lib,apps} x?/c/.* x?/c/c x?/c/x[!2]
-...     x?/x[!2]/apps x?/x[!2]/* x?/x[!2]/** x?/x[!2]/a x?/x[!2]/x?
-...     x?/x[!2]/lib* x?/x[!2]/[al]* x?/x[!2]/{lib,apps} x?/x[!2]/.* x?/x[!2]/c
-...     x?/x[!2]/x[!2] lib*/apps/apps lib*/apps/* lib*/apps/** lib*/apps/a
-...     lib*/apps/x? lib*/apps/lib* lib*/apps/[al]* lib*/apps/{lib,apps}
-...     lib*/apps/.* lib*/apps/c lib*/apps/x[!2] lib*/*/apps lib*/*/* lib*/*/**
-...     lib*/*/a lib*/*/x? lib*/*/lib* lib*/*/[al]* lib*/*/{lib,apps} lib*/*/.*
-...     lib*/*/c lib*/*/x[!2] lib*/**/apps lib*/**/a lib*/**/x? lib*/**/lib*
-...     lib*/**/[al]* lib*/**/{lib,apps} lib*/**/.* lib*/**/c lib*/**/x[!2]
-...     lib*/a/apps lib*/a/* lib*/a/** lib*/a/a lib*/a/x? lib*/a/lib*
-...     lib*/a/[al]* lib*/a/{lib,apps} lib*/a/.* lib*/a/c lib*/a/x[!2]
-...     lib*/x?/apps lib*/x?/* lib*/x?/** lib*/x?/a lib*/x?/x? lib*/x?/lib*
-...     lib*/x?/[al]* lib*/x?/{lib,apps} lib*/x?/.* lib*/x?/c lib*/x?/x[!2]
-...     lib*/lib*/apps lib*/lib*/* lib*/lib*/** lib*/lib*/a lib*/lib*/x?
-...     lib*/lib*/lib* lib*/lib*/[al]* lib*/lib*/{lib,apps} lib*/lib*/.*
-...     lib*/lib*/c lib*/lib*/x[!2] lib*/[al]*/apps lib*/[al]*/* lib*/[al]*/**
-...     lib*/[al]*/a lib*/[al]*/x? lib*/[al]*/lib* lib*/[al]*/[al]*
-...     lib*/[al]*/{lib,apps} lib*/[al]*/.* lib*/[al]*/c lib*/[al]*/x[!2]
-...     lib*/{lib,apps}/apps lib*/{lib,apps}/* lib*/{lib,apps}/**
-...     lib*/{lib,apps}/a lib*/{lib,apps}/x? lib*/{lib,apps}/lib*
-...     lib*/{lib,apps}/[al]* lib*/{lib,apps}/{lib,apps} lib*/{lib,apps}/.*
-...     lib*/{lib,apps}/c lib*/{lib,apps}/x[!2] lib*/.*/apps lib*/.*/*
-...     lib*/.*/** lib*/.*/a lib*/.*/x? lib*/.*/lib* lib*/.*/[al]*
-...     lib*/.*/{lib,apps} lib*/.*/.* lib*/.*/c lib*/.*/x[!2] lib*/c/apps
-...     lib*/c/* lib*/c/** lib*/c/a lib*/c/x? lib*/c/lib* lib*/c/[al]*
-...     lib*/c/{lib,apps} lib*/c/.* lib*/c/c lib*/c/x[!2] lib*/x[!2]/apps
-...     lib*/x[!2]/* lib*/x[!2]/** lib*/x[!2]/a lib*/x[!2]/x? lib*/x[!2]/lib*
-...     lib*/x[!2]/[al]* lib*/x[!2]/{lib,apps} lib*/x[!2]/.* lib*/x[!2]/c
-...     lib*/x[!2]/x[!2] [al]*/apps/apps [al]*/apps/* [al]*/apps/**
-...     [al]*/apps/a [al]*/apps/x? [al]*/apps/lib* [al]*/apps/[al]*
-...     [al]*/apps/{lib,apps} [al]*/apps/.* [al]*/apps/c [al]*/apps/x[!2]
-...     [al]*/*/apps [al]*/*/a [al]*/*/x? [al]*/*/lib* [al]*/*/[al]*
-...     [al]*/*/{lib,apps} [al]*/*/.* [al]*/*/x[!2] [al]*/**/apps [al]*/**/lib*
-...     [al]*/**/{lib,apps} [al]*/a/apps [al]*/a/a [al]*/a/x? [al]*/a/lib*
-...     [al]*/a/[al]* [al]*/a/{lib,apps} [al]*/a/.* [al]*/a/x[!2] [al]*/x?/apps
-...     [al]*/x?/a [al]*/x?/x? [al]*/x?/lib* [al]*/x?/[al]* [al]*/x?/{lib,apps}
-...     [al]*/x?/.* [al]*/x?/c [al]*/x?/x[!2] [al]*/lib*/apps [al]*/lib*/*
-...     [al]*/lib*/** [al]*/lib*/a [al]*/lib*/x? [al]*/lib*/lib*
-...     [al]*/lib*/[al]* [al]*/lib*/{lib,apps} [al]*/lib*/.* [al]*/lib*/c
-...     [al]*/lib*/x[!2] [al]*/[al]*/apps [al]*/[al]*/a [al]*/[al]*/x?
-...     [al]*/[al]*/lib* [al]*/[al]*/[al]* [al]*/[al]*/{lib,apps}
-...     [al]*/[al]*/.* [al]*/[al]*/x[!2] [al]*/{lib,apps}/apps
-...     [al]*/{lib,apps}/* [al]*/{lib,apps}/** [al]*/{lib,apps}/a
-...     [al]*/{lib,apps}/x? [al]*/{lib,apps}/lib* [al]*/{lib,apps}/[al]*
-...     [al]*/{lib,apps}/{lib,apps} [al]*/{lib,apps}/.* [al]*/{lib,apps}/c
-...     [al]*/{lib,apps}/x[!2] [al]*/.*/apps [al]*/.*/* [al]*/.*/** [al]*/.*/a
-...     [al]*/.*/x? [al]*/.*/lib* [al]*/.*/[al]* [al]*/.*/{lib,apps}
-...     [al]*/.*/.* [al]*/.*/c [al]*/.*/x[!2] [al]*/c/apps [al]*/c/* [al]*/c/**
-...     [al]*/c/a [al]*/c/x? [al]*/c/lib* [al]*/c/[al]* [al]*/c/{lib,apps}
-...     [al]*/c/.* [al]*/c/c [al]*/c/x[!2] [al]*/x[!2]/apps [al]*/x[!2]/a
-...     [al]*/x[!2]/x? [al]*/x[!2]/lib* [al]*/x[!2]/[al]*
-...     [al]*/x[!2]/{lib,apps} [al]*/x[!2]/.* [al]*/x[!2]/c [al]*/x[!2]/x[!2]
-...     {lib,apps}/apps/* {lib,apps}/apps/** {lib,apps}/apps/x?
-...     {lib,apps}/apps/lib* {lib,apps}/apps/[al]* {lib,apps}/apps/.*
-...     {lib,apps}/apps/x[!2] {lib,apps}/*/apps {lib,apps}/*/lib*
-...     {lib,apps}/*/{lib,apps} {lib,apps}/**/apps {lib,apps}/**/lib*
-...     {lib,apps}/**/{lib,apps} {lib,apps}/a/x? {lib,apps}/a/lib*
-...     {lib,apps}/a/[al]* {lib,apps}/a/x[!2] {lib,apps}/x?/apps
-...     {lib,apps}/x?/a {lib,apps}/x?/x? {lib,apps}/x?/lib* {lib,apps}/x?/[al]*
-...     {lib,apps}/x?/{lib,apps} {lib,apps}/x?/.* {lib,apps}/x?/c
-...     {lib,apps}/x?/x[!2] {lib,apps}/lib*/apps {lib,apps}/lib*/*
-...     {lib,apps}/lib*/** {lib,apps}/lib*/a {lib,apps}/lib*/x?
-...     {lib,apps}/lib*/lib* {lib,apps}/lib*/[al]* {lib,apps}/lib*/{lib,apps}
-...     {lib,apps}/lib*/.* {lib,apps}/lib*/c {lib,apps}/lib*/x[!2]
-...     {lib,apps}/[al]*/apps {lib,apps}/[al]*/a {lib,apps}/[al]*/x?
-...     {lib,apps}/[al]*/lib* {lib,apps}/[al]*/[al]*
-...     {lib,apps}/[al]*/{lib,apps} {lib,apps}/[al]*/.* {lib,apps}/[al]*/x[!2]
-...     {lib,apps}/{lib,apps}/* {lib,apps}/{lib,apps}/**
-...     {lib,apps}/{lib,apps}/x? {lib,apps}/{lib,apps}/lib*
-...     {lib,apps}/{lib,apps}/[al]* {lib,apps}/{lib,apps}/.*
-...     {lib,apps}/{lib,apps}/x[!2] {lib,apps}/.*/apps {lib,apps}/.*/lib*
-...     {lib,apps}/.*/{lib,apps} {lib,apps}/.*/c {lib,apps}/c/* {lib,apps}/c/**
-...     {lib,apps}/c/x? {lib,apps}/c/lib* {lib,apps}/c/[al]* {lib,apps}/c/.*
-...     {lib,apps}/c/x[!2] {lib,apps}/x[!2]/apps {lib,apps}/x[!2]/a
-...     {lib,apps}/x[!2]/x? {lib,apps}/x[!2]/lib* {lib,apps}/x[!2]/[al]*
-...     {lib,apps}/x[!2]/{lib,apps} {lib,apps}/x[!2]/.* {lib,apps}/x[!2]/c
-...     {lib,apps}/x[!2]/x[!2] .*/apps/apps .*/apps/lib* .*/apps/{lib,apps}
-...     .*/apps/c .*/*/lib* .*/*/c .*/a/apps .*/a/* .*/a/** .*/a/a .*/a/x?
-...     .*/a/lib* .*/a/[al]* .*/a/{lib,apps} .*/a/.* .*/a/c .*/a/x[!2]
-...     .*/x?/apps .*/x?/* .*/x?/** .*/x?/a .*/x?/x? .*/x?/lib* .*/x?/[al]*
-...     .*/x?/{lib,apps} .*/x?/.* .*/x?/c .*/x?/x[!2] .*/lib*/apps .*/lib*/a
-...     .*/lib*/x? .*/lib*/lib* .*/lib*/[al]* .*/lib*/{lib,apps} .*/lib*/.*
-...     .*/lib*/c .*/lib*/x[!2] .*/[al]*/apps .*/[al]*/lib* .*/[al]*/{lib,apps}
-...     .*/[al]*/c .*/{lib,apps}/apps .*/{lib,apps}/lib*
-...     .*/{lib,apps}/{lib,apps} .*/{lib,apps}/c .*/.*/apps .*/.*/a .*/.*/x?
-...     .*/.*/lib* .*/.*/[al]* .*/.*/{lib,apps} .*/.*/.* .*/.*/c .*/.*/x[!2]
-...     .*/c/apps .*/c/* .*/c/** .*/c/a .*/c/x? .*/c/lib* .*/c/[al]*
-...     .*/c/{lib,apps} .*/c/.* .*/c/c .*/c/x[!2] .*/x[!2]/apps .*/x[!2]/*
-...     .*/x[!2]/** .*/x[!2]/a .*/x[!2]/x? .*/x[!2]/lib* .*/x[!2]/[al]*
-...     .*/x[!2]/{lib,apps} .*/x[!2]/.* .*/x[!2]/c .*/x[!2]/x[!2] c/apps/*
-...     c/apps/** c/apps/x? c/apps/lib* c/apps/[al]* c/apps/.* c/apps/x[!2]
-...     c/*/apps c/*/* c/*/** c/*/a c/*/x? c/*/lib* c/*/[al]* c/*/{lib,apps}
-...     c/*/.* c/*/c c/*/x[!2] c/**/apps c/**/* c/**/** c/**/a c/**/x?
-...     c/**/lib* c/**/[al]* c/**/{lib,apps} c/**/.* c/**/c c/**/x[!2] c/a/*
-...     c/a/** c/a/x? c/a/lib* c/a/[al]* c/a/.* c/a/x[!2] c/x?/apps c/x?/*
-...     c/x?/** c/x?/a c/x?/x? c/x?/lib* c/x?/[al]* c/x?/{lib,apps} c/x?/.*
-...     c/x?/c c/x?/x[!2] c/lib*/apps c/lib*/* c/lib*/** c/lib*/a c/lib*/x?
-...     c/lib*/lib* c/lib*/[al]* c/lib*/{lib,apps} c/lib*/.* c/lib*/c
-...     c/lib*/x[!2] c/[al]*/apps c/[al]*/* c/[al]*/** c/[al]*/a c/[al]*/x?
-...     c/[al]*/lib* c/[al]*/[al]* c/[al]*/{lib,apps} c/[al]*/.* c/[al]*/c
-...     c/[al]*/x[!2] c/{lib,apps}/* c/{lib,apps}/** c/{lib,apps}/x?
-...     c/{lib,apps}/lib* c/{lib,apps}/[al]* c/{lib,apps}/.* c/{lib,apps}/x[!2]
-...     c/.*/apps c/.*/* c/.*/** c/.*/a c/.*/x? c/.*/lib* c/.*/[al]*
-...     c/.*/{lib,apps} c/.*/.* c/.*/c c/.*/x[!2] c/c/* c/c/** c/c/x? c/c/lib*
-...     c/c/[al]* c/c/.* c/c/x[!2] c/x[!2]/apps c/x[!2]/* c/x[!2]/** c/x[!2]/a
-...     c/x[!2]/x? c/x[!2]/lib* c/x[!2]/[al]* c/x[!2]/{lib,apps} c/x[!2]/.*
-...     c/x[!2]/c c/x[!2]/x[!2] x[!2]/apps/apps x[!2]/apps/* x[!2]/apps/**
-...     x[!2]/apps/a x[!2]/apps/x? x[!2]/apps/lib* x[!2]/apps/[al]*
-...     x[!2]/apps/{lib,apps} x[!2]/apps/.* x[!2]/apps/c x[!2]/apps/x[!2]
-...     x[!2]/*/apps x[!2]/*/* x[!2]/*/** x[!2]/*/a x[!2]/*/x? x[!2]/*/lib*
-...     x[!2]/*/[al]* x[!2]/*/{lib,apps} x[!2]/*/.* x[!2]/*/c x[!2]/*/x[!2]
-...     x[!2]/**/apps x[!2]/**/* x[!2]/**/** x[!2]/**/a x[!2]/**/x?
-...     x[!2]/**/lib* x[!2]/**/[al]* x[!2]/**/{lib,apps} x[!2]/**/.* x[!2]/**/c
-...     x[!2]/**/x[!2] x[!2]/a/apps x[!2]/a/* x[!2]/a/** x[!2]/a/a x[!2]/a/x?
-...     x[!2]/a/lib* x[!2]/a/[al]* x[!2]/a/{lib,apps} x[!2]/a/.* x[!2]/a/c
-...     x[!2]/a/x[!2] x[!2]/x?/apps x[!2]/x?/* x[!2]/x?/** x[!2]/x?/a
-...     x[!2]/x?/x? x[!2]/x?/lib* x[!2]/x?/[al]* x[!2]/x?/{lib,apps}
-...     x[!2]/x?/.* x[!2]/x?/c x[!2]/x?/x[!2] x[!2]/lib*/apps x[!2]/lib*/*
-...     x[!2]/lib*/** x[!2]/lib*/a x[!2]/lib*/x? x[!2]/lib*/lib*
-...     x[!2]/lib*/[al]* x[!2]/lib*/{lib,apps} x[!2]/lib*/.* x[!2]/lib*/c
-...     x[!2]/lib*/x[!2] x[!2]/[al]*/apps x[!2]/[al]*/* x[!2]/[al]*/**
-...     x[!2]/[al]*/a x[!2]/[al]*/x? x[!2]/[al]*/lib* x[!2]/[al]*/[al]*
-...     x[!2]/[al]*/{lib,apps} x[!2]/[al]*/.* x[!2]/[al]*/c x[!2]/[al]*/x[!2]
-...     x[!2]/{lib,apps}/apps x[!2]/{lib,apps}/* x[!2]/{lib,apps}/**
-...     x[!2]/{lib,apps}/a x[!2]/{lib,apps}/x? x[!2]/{lib,apps}/lib*
-...     x[!2]/{lib,apps}/[al]* x[!2]/{lib,apps}/{lib,apps} x[!2]/{lib,apps}/.*
-...     x[!2]/{lib,apps}/c x[!2]/{lib,apps}/x[!2] x[!2]/.*/apps x[!2]/.*/*
-...     x[!2]/.*/** x[!2]/.*/a x[!2]/.*/x? x[!2]/.*/lib* x[!2]/.*/[al]*
-...     x[!2]/.*/{lib,apps} x[!2]/.*/.* x[!2]/.*/c x[!2]/.*/x[!2] x[!2]/c/apps
-...     x[!2]/c/* x[!2]/c/** x[!2]/c/a x[!2]/c/x? x[!2]/c/lib* x[!2]/c/[al]*
-...     x[!2]/c/{lib,apps} x[!2]/c/.* x[!2]/c/c x[!2]/c/x[!2] x[!2]/x[!2]/apps
-...     x[!2]/x[!2]/* x[!2]/x[!2]/** x[!2]/x[!2]/a x[!2]/x[!2]/x?
-...     x[!2]/x[!2]/lib* x[!2]/x[!2]/[al]* x[!2]/x[!2]/{lib,apps}
-...     x[!2]/x[!2]/.* x[!2]/x[!2]/c x[!2]/x[!2]/x[!2]''',
-...     '''/lib /libs''':
-...     '''lib* */lib* **/lib* .*/lib* */**/lib* **/*/lib* **/**/lib*
-...     **/.*/lib* .*/**/lib*''',
-...     '''/apps /lib /libs''':
-...     '''[al]* .*/[al]* **/.*/[al]*''',
-...     '''/ /.github''':
-...     '''.*''',
-...     '''/apps /apps/.b /apps/a /apps/x1''':
-...     '''apps/* apps/**''',
-...     '''/apps/x1''':
-...     '''apps/x? apps/x[!2] */x? */x[!2] **/x? **/x[!2] [al]*/x? [al]*/x[!2]
-...     {lib,apps}/x? {lib,apps}/x[!2] apps/*/x? apps/*/x[!2] apps/**/x?
-...     apps/**/x[!2] apps/.*/x? apps/.*/x[!2] */apps/x? */apps/x[!2] */*/x?
-...     */*/x[!2] */**/x? */**/x[!2] */[al]*/x? */[al]*/x[!2] */{lib,apps}/x?
-...     */{lib,apps}/x[!2] **/apps/x? **/apps/x[!2] **/*/x? **/*/x[!2] **/**/x?
-...     **/**/x[!2] **/[al]*/x? **/[al]*/x[!2] **/{lib,apps}/x?
-...     **/{lib,apps}/x[!2] [al]*/**/x? [al]*/**/x[!2] {lib,apps}/*/x?
-...     {lib,apps}/*/x[!2] {lib,apps}/**/x? {lib,apps}/**/x[!2]
-...     {lib,apps}/.*/x? {lib,apps}/.*/x[!2] .*/apps/x? .*/apps/x[!2] .*/*/x?
-...     .*/*/x[!2] .*/**/x? .*/**/x[!2] .*/[al]*/x? .*/[al]*/x[!2]
-...     .*/{lib,apps}/x? .*/{lib,apps}/x[!2]''',
-...     '''/apps/a''':
-...     '''apps/[al]* */a **/a [al]*/a [al]*/[al]* {lib,apps}/[al]* apps/*/a
-...     apps/*/[al]* apps/**/a apps/**/[al]* apps/a/.* apps/.*/a apps/.*/[al]*
-...     */apps/a */apps/[al]* */*/a */**/a */[al]*/a */[al]*/[al]*
-...     */{lib,apps}/a */{lib,apps}/[al]* **/apps/a **/apps/[al]* **/*/a
-...     **/**/a **/[al]*/a **/[al]*/[al]* **/{lib,apps}/a **/{lib,apps}/[al]*
-...     [al]*/**/a [al]*/**/[al]* {lib,apps}/*/a {lib,apps}/*/[al]*
-...     {lib,apps}/**/a {lib,apps}/**/[al]* {lib,apps}/a/.* {lib,apps}/.*/a
-...     {lib,apps}/.*/[al]* .*/apps/a .*/apps/[al]* .*/*/a .*/**/a .*/[al]*/a
-...     .*/[al]*/[al]* .*/{lib,apps}/a .*/{lib,apps}/[al]*''',
-...     '''/apps /apps/.b''':
-...     '''apps/.* apps/**/.*''',
-...     '''/apps /x/apps''':
-...     '''*/apps **/apps */**/apps **/*/apps **/**/apps .*/**/apps''',
-...     '''/.github /.github/w /apps /apps/.b /apps/a /apps/x1 /lib /libs
-...     /libs/z /x /x/apps''':
-...     '''*/* */**''',
-...     '''/apps /apps/a /lib /libs /x/apps''':
-...     '''*/[al]* **/[al]* */**/[al]* **/*/[al]* **/**/[al]* .*/**/[al]*''',
-...     '''/apps /lib /x/apps''':
-...     '''*/{lib,apps} **/{lib,apps} */**/{lib,apps} **/*/{lib,apps}
-...     **/**/{lib,apps} .*/**/{lib,apps}''',
-...     '''/.github /apps/.b''':
-...     '''*/.* */**/.* **/*/.* .*/**/.*''',
-...     '''/ /.github /.github/w /apps /apps/.b /apps/a /apps/a/c /apps/x1
-...     /apps/x1/y /lib /libs /libs/z /x /x/apps /x/apps/q''':
-...     '''**/* **/** **/**/* **/**/**''',
-...     '''/ /.github /apps/.b''':
-...     '''**/.* **/**/.*''',
-...     '''/apps/a/c''':
-...     '''**/c apps/*/c apps/**/c apps/[al]*/* apps/[al]*/** apps/[al]*/c
-...     */*/c */**/c */a/* */a/** */a/c */[al]*/c **/*/c **/**/c **/a/* **/a/**
-...     **/a/c **/[al]*/c [al]*/*/c [al]*/**/c [al]*/a/* [al]*/a/** [al]*/a/c
-...     [al]*/[al]*/* [al]*/[al]*/** [al]*/[al]*/c {lib,apps}/*/c
-...     {lib,apps}/**/c {lib,apps}/[al]*/* {lib,apps}/[al]*/**
-...     {lib,apps}/[al]*/c .*/**/c''',
-...     '''/libs/z''':
-...     '''lib*/* lib*/** */lib*/* */lib*/** **/lib*/* **/lib*/** lib*/**/*
-...     lib*/**/** .*/lib*/* .*/lib*/**''',
-...     '''/apps/.b /apps/a /apps/x1 /libs/z''':
-...     '''[al]*/* [al]*/** .*/[al]*/* .*/[al]*/**''',
-...     '''/apps/.b''':
-...     '''[al]*/.* apps/*/.* apps/.*/.* */apps/.* */*/.* */[al]*/.*
-...     */{lib,apps}/.* **/apps/.* **/[al]*/.* **/{lib,apps}/.* [al]*/**/.*
-...     {lib,apps}/*/.* {lib,apps}/.*/.* .*/apps/.* .*/*/.* .*/[al]*/.*
-...     .*/{lib,apps}/.*''',
-...     '''/apps /apps/.b /apps/a /apps/x1 /lib''':
-...     '''{lib,apps}/* {lib,apps}/**''',
-...     '''/apps /apps/.b /lib''':
-...     '''{lib,apps}/.* {lib,apps}/**/.*''',
-...     '''/apps''':
-...     '''.*/apps **/.*/apps''',
-...     '''/.github /.github/w /apps /lib /libs /x''':
-...     '''.*/* .*/** **/.*/* **/.*/**''',
-...     '''/apps /lib''':
-...     '''.*/{lib,apps} **/.*/{lib,apps}''',
-...     '''/.github''':
-...     '''.*/.* **/.*/.*''',
-...     '''/apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y''':
-...     '''apps/*/* apps/*/** {lib,apps}/*/* {lib,apps}/*/**''',
-...     '''/apps /apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y''':
-...     '''apps/**/* apps/**/**''',
-...     '''/apps/a /apps/a/c''':
-...     '''apps/a/* apps/a/** {lib,apps}/a/* {lib,apps}/a/**''',
-...     '''/apps/x1/y''':
-...     '''apps/x?/* apps/x?/** apps/x[!2]/* apps/x[!2]/** */x?/* */x?/**
-...     */x[!2]/* */x[!2]/** **/x?/* **/x?/** **/x[!2]/* **/x[!2]/** [al]*/x?/*
-...     [al]*/x?/** [al]*/x[!2]/* [al]*/x[!2]/** {lib,apps}/x?/*
-...     {lib,apps}/x?/** {lib,apps}/x[!2]/* {lib,apps}/x[!2]/**''',
-...     '''/apps/.b /apps/a /apps/x1''':
-...     '''apps/.*/* apps/.*/** {lib,apps}/.*/* {lib,apps}/.*/** .*/apps/*
-...     .*/apps/** .*/{lib,apps}/* .*/{lib,apps}/**''',
-...     '''/apps/.b /apps/a /apps/x1 /x/apps/q''':
-...     '''*/apps/* */apps/** */{lib,apps}/* */{lib,apps}/** **/apps/*
-...     **/apps/** **/{lib,apps}/* **/{lib,apps}/**''',
-...     '''/x/apps''':
-...     '''*/*/apps */*/{lib,apps} .*/*/apps .*/*/{lib,apps}''',
-...     '''/.github/w /apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y /libs/z
-...     /x/apps /x/apps/q''':
-...     '''*/*/* */*/**''',
-...     '''/apps/a /x/apps''':
-...     '''*/*/[al]* .*/*/[al]*''',
-...     '''/.github /.github/w /apps /apps/.b /apps/a /apps/a/c /apps/x1
-...     /apps/x1/y /lib /libs /libs/z /x /x/apps /x/apps/q''':
-...     '''*/**/* */**/** **/*/* **/*/** .*/**/* .*/**/**''',
-...     '''/apps/.b /apps/a /apps/a/c /apps/x1 /libs/z /x/apps/q''':
-...     '''*/[al]*/* */[al]*/** **/[al]*/* **/[al]*/**''',
-...     '''/.github/w''':
-...     '''*/.*/* */.*/** .*/.*/* .*/.*/**''',
-...     '''/apps/a/c /apps/x1/y''':
-...     '''[al]*/*/* [al]*/*/**''',
-...     '''/apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y /libs/z''':
-...     '''[al]*/**/* [al]*/**/**''',
-...     '''/apps /apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y /lib''':
-...     '''{lib,apps}/**/* {lib,apps}/**/**''',
-...     '''/.github/w /apps/.b /apps/a /apps/x1 /libs/z /x/apps''':
-...     '''.*/*/* .*/*/**''',
-... }
->>> for matched, patterns in expected.items():
-...     for pattern in patterns.split():
-...         got = [p for p in paths if directory_matches(pattern, p)]
-...         if sorted(got) != sorted(matched.split()):
-...             print(f"{pattern}: {got} != {matched.split()}")
->>> sum(len(patterns.split()) for patterns in expected.values())
-1379
+>>> # Each row: a pattern, then the directories that it matches.
+>>> table = '''
+... *                            / /.github /apps /lib /libs /x
+... **                           / /.github /apps /lib /libs /x
+... .*                           / /.github
+... lib*                         /lib /libs
+... [al]*                        /apps /lib /libs
+... apps/*                       /apps /apps/.b /apps/a /apps/x1
+... apps/**                      /apps /apps/.b /apps/a /apps/x1
+... apps/.*                      /apps /apps/.b
+... apps/x?                      /apps/x1
+... apps/[al]*                   /apps/a
+... apps/x[!2]                   /apps/x1
+... */apps                       /apps /x/apps
+... */*                          /.github /.github/w /apps /apps/.b /apps/a
+...                              /apps/x1 /lib /libs /libs/z /x /x/apps
+... */**                         /.github /.github/w /apps /apps/.b /apps/a
+...                              /apps/x1 /lib /libs /libs/z /x /x/apps
+... */a                          /apps/a
+... */.*                         /.github /apps/.b
+... */x?                         /apps/x1
+... */lib*                       /lib /libs
+... */[al]*                      /apps /apps/a /lib /libs /x/apps
+... */x[!2]                      /apps/x1
+... */{lib,apps}                 /apps /lib /x/apps
+... **/apps                      /apps /x/apps
+... **/*                         / /.github /.github/w /apps /apps/.b /apps/a
+...                              /apps/a/c /apps/x1 /apps/x1/y /lib /libs
+...                              /libs/z /x /x/apps /x/apps/q
+... **/**                        / /.github /.github/w /apps /apps/.b /apps/a
+...                              /apps/a/c /apps/x1 /apps/x1/y /lib /libs
+...                              /libs/z /x /x/apps /x/apps/q
+... **/a                         /apps/a
+... **/c                         /apps/a/c
+... **/.*                        / /.github /apps/.b
+... **/x?                        /apps/x1
+... **/lib*                      /lib /libs
+... **/[al]*                     /apps /apps/a /lib /libs /x/apps
+... **/x[!2]                     /apps/x1
+... **/{lib,apps}                /apps /lib /x/apps
+... .*/apps                      /apps
+... .*/*                         /.github /.github/w /apps /lib /libs /x
+... .*/**                        /.github /.github/w /apps /lib /libs /x
+... .*/.*                        /.github
+... .*/lib*                      /lib /libs
+... .*/[al]*                     /apps /lib /libs
+... .*/{lib,apps}                /apps /lib
+... lib*/*                       /libs/z
+... lib*/**                      /libs/z
+... [al]*/*                      /apps/.b /apps/a /apps/x1 /libs/z
+... [al]*/**                     /apps/.b /apps/a /apps/x1 /libs/z
+... [al]*/a                      /apps/a
+... [al]*/.*                     /apps/.b
+... [al]*/x?                     /apps/x1
+... [al]*/[al]*                  /apps/a
+... [al]*/x[!2]                  /apps/x1
+... {lib,apps}/*                 /apps /apps/.b /apps/a /apps/x1 /lib
+... {lib,apps}/**                /apps /apps/.b /apps/a /apps/x1 /lib
+... {lib,apps}/.*                /apps /apps/.b /lib
+... {lib,apps}/x?                /apps/x1
+... {lib,apps}/[al]*             /apps/a
+... {lib,apps}/x[!2]             /apps/x1
+... apps/*/*                     /apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y
+... apps/**/**                   /apps /apps/.b /apps/a /apps/a/c /apps/x1
+...                              /apps/x1/y
+... apps/.*/.*                   /apps/.b
+... */apps/*                     /apps/.b /apps/a /apps/x1 /x/apps/q
+... */*/**                       /.github/w /apps/.b /apps/a /apps/a/c /apps/x1
+...                              /apps/x1/y /libs/z /x/apps /x/apps/q
+... */**/a                       /apps/a
+... */a/c                        /apps/a/c
+... */[al]*/x[!2]                /apps/x1
+... **/apps/**                   /apps/.b /apps/a /apps/x1 /x/apps/q
+... **/*/a                       /apps/a
+... **/**/c                      /apps/a/c
+... **/.*/lib*                   /lib /libs
+... **/{lib,apps}/*              /apps/.b /apps/a /apps/x1 /x/apps/q
+... .*/apps/.*                   /apps/.b
+... .*/*/x?                      /apps/x1
+... .*/**/lib*                   /lib /libs
+... .*/lib*/*                    /libs/z
+... .*/[al]*/**                  /apps/.b /apps/a /apps/x1 /libs/z
+... {lib,apps}/**/*              /apps /apps/.b /apps/a /apps/a/c /apps/x1
+...                              /apps/x1/y /lib
+... {lib,apps}/a/**              /apps/a /apps/a/c
+... '''
+>>> # Patterns that match no directory.
+>>> unmatched = '''
+... x? x[!2] apps/lib* */c a/* a/** a/.* a/x? a/lib* a/[al]* a/x[!2] c/* c/**
+... c/.* c/x? c/lib* c/[al]* c/x[!2] .*/a .*/c .*/x? .*/x[!2] x?/apps x?/*
+... x?/** x?/a x?/c x?/.* x?/x? x?/lib* x?/[al]* x?/x[!2] x?/{lib,apps}
+... lib*/apps lib*/a lib*/c lib*/.* lib*/x? lib*/lib* lib*/[al]* lib*/x[!2]
+... lib*/{lib,apps} [al]*/apps [al]*/c [al]*/lib* [al]*/{lib,apps} x[!2]/apps
+... x[!2]/* x[!2]/** x[!2]/a x[!2]/c x[!2]/.* x[!2]/x? x[!2]/lib* x[!2]/[al]*
+... x[!2]/x[!2] x[!2]/{lib,apps} {lib,apps}/lib* apps/x?/x? apps/lib*/lib*
+... apps/[al]*/[al]* apps/x[!2]/x[!2] */c/.* */.*/x? */x?/lib* */lib*/[al]*
+... */x[!2]/{lib,apps} */{lib,apps}/apps **/a/.* **/c/x? **/x?/[al]*
+... **/lib*/x[!2] **/[al]*/{lib,apps} **/x[!2]/apps a/*/c a/**/.* a/a/x?
+... a/c/lib* a/.*/[al]* a/x?/x[!2] a/lib*/{lib,apps} a/[al]*/apps a/x[!2]/*
+... a/{lib,apps}/** c/*/.* c/**/x? c/a/lib* c/c/[al]* c/.*/x[!2]
+... c/x?/{lib,apps} c/lib*/apps c/[al]*/* c/x[!2]/** .*/a/[al]* .*/c/x[!2]
+... .*/.*/{lib,apps} .*/x?/apps .*/x[!2]/a .*/{lib,apps}/c x?/apps/x? x?/*/lib*
+... x?/**/[al]* x?/a/x[!2] x?/c/{lib,apps} x?/.*/apps x?/x?/* x?/lib*/**
+... x?/[al]*/a x?/x[!2]/c x?/{lib,apps}/.* lib*/apps/lib* lib*/*/[al]*
+... lib*/**/x[!2] lib*/a/{lib,apps} lib*/c/apps lib*/.*/* lib*/x?/**
+... lib*/lib*/a lib*/[al]*/c lib*/x[!2]/.* lib*/{lib,apps}/x? [al]*/apps/[al]*
+... [al]*/*/x[!2] [al]*/**/{lib,apps} [al]*/a/apps [al]*/c/* [al]*/.*/**
+... [al]*/x?/a [al]*/lib*/c [al]*/[al]*/.* [al]*/x[!2]/x? [al]*/{lib,apps}/lib*
+... x[!2]/apps/x[!2] x[!2]/*/{lib,apps} x[!2]/**/apps x[!2]/a/* x[!2]/c/**
+... x[!2]/.*/a x[!2]/x?/c x[!2]/lib*/.* x[!2]/[al]*/x? x[!2]/x[!2]/lib*
+... x[!2]/{lib,apps}/[al]* {lib,apps}/*/apps {lib,apps}/.*/c {lib,apps}/x?/.*
+... {lib,apps}/lib*/x? {lib,apps}/[al]*/lib* {lib,apps}/x[!2]/[al]*
+... {lib,apps}/{lib,apps}/x[!2]
+... '''.split()
+>>> rows = []
+>>> for line in table.strip().splitlines():
+...     if line.startswith(' '):  # Continuation of the previous row.
+...         rows[-1] += line.split()
+...     else:
+...         rows.append(line.split())
+>>> for pattern, *matched in rows + [[item] for item in unmatched]:
+...     got = [p for p in paths if directory_matches(pattern, p)]
+...     if sorted(got) != sorted(matched):
+...         print(f'{pattern}: {got} != {matched}')
+>>> len(rows) + len(unmatched)
+224
 """,
     _SAFE_DUMP: r"""
 >>> stderr = sys.stderr

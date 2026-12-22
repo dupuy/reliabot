@@ -54,7 +54,8 @@ require version updates.
 - [Configuring Reliabot behavior](#configuring-reliabot-behavior)
   - [Keeping Dependabot configuration](#keeping-dependabot-configuration)
   - [Ignoring directories for Reliabot](#ignoring-directories-for-reliabot)
-  - [Reliabot directory matching](#reliabot-directory-matching)
+  - [Multiple directories](#multiple-directories)
+  - [Reliabot directory/glob matching](#reliabot-directoryglob-matching)
   - [Indentation](#indentation)
   - [Suppressing YAML start markers](#suppressing-yaml-start-markers)
   - [YAML version](#yaml-version)
@@ -70,8 +71,8 @@ forget to keep the `dependabot.yml` configuration file up to date with newly
 added or removed code.
 
 The `reliabot` Python script and its pre‑commit hook can automatically maintain
-Dependabot configurations, adding and removing entries in `dependabot.yml` as
-you add or remove code in your repository.
+Dependabot configurations, adding and removing entries in the `updates` section
+of `dependabot.yml` as you add or remove code in your repository.
 
 You can run Reliabot directly to create a `dependabot.yml` configuration file
 for your GitHub repository, but it's most convenient to run the reliabot hook
@@ -255,7 +256,7 @@ configuring `pre‑commit`. After you:
 
 3. install the Git hooks for your repository,
 
-add the following to the `repos` entry in `.pre‑commit‑config.yaml`
+add the following to `repos` in `.pre‑commit‑config.yaml`
 ([Installing with RE2][11] explains the motivation for the
 `additional_dependencies` line, which also requires the C++ RE2 library):
 
@@ -405,7 +406,68 @@ directories in or under the `archive` directory.
 > Reliabot combines multiple `ignore` and `keep` settings, ignoring or keeping
 > all matched directories.
 
-### Reliabot directory matching
+### Multiple directories
+
+Dependabot entries in `updates` can list multiple `directories`, and these
+combined entries share their configuration options. To configure some
+directories differently, move them to another (possibly new) entry in
+`updates`. If a directory matches multiple entries for the same ecosystem and
+target-branch Dependabot rejects the configuration with an error:
+
+```
+Update configs must have a unique combination of 'package-ecosystem',
+'directory', and 'target-branch'.
+```
+
+Reliabot supports Dependabot configurations with multiple `directories`,
+including ones using glob patterns such as `/apps/*`. However, Reliabot won't
+generate or modify glob patterns; configure those yourself if you want them,
+removing any overlapping entries.
+
+When Reliabot finds new ecosystem directories that no entry covers:
+
+- if the ecosystem has **exactly one entry**, and it uses `directories`,
+  Reliabot adds any new ecosystem directories to the `directories` list.
+- if the ecosystem has **no entries**, and Reliabot finds the ecosystem in
+  **more than one directory**, Reliabot creates a single entry with a
+  `directories` list that includes them all.
+- **otherwise**, Reliabot creates separate `directory` entries for all new
+  ecosystem directories.
+
+> ⚠️**Important**: Any `ignore` settings are matched against new ecosystem
+> directory paths and prevent their addition to a `directories` list, but
+> Reliabot doesn't modify or remove glob patterns based solely on `ignore`
+> settings. As a result, if a glob pattern matches any ecosystem directories
+> that are _not_ ignored, Reliabot would not remove that pattern. In that case,
+> _Dependabot_ can potentially match that pattern on directories with a
+> Reliabot `ignore` setting and generate version or security update PRs for
+> them.
+
+Reliabot removes from the `directories` list any directory or pattern that
+doesn't match a directory with the specified ecosystem and removes any entry
+that has an empty `directories` list.
+
+Any `keep` settings are matched against the entries exactly as they appear in
+the `directories` list (including glob patterns). A `keep` setting with a
+directory name does _not_ prevent the removal of any pattern that matches it.
+
+> ⛔️**Warning**: Dependabot expands `{a,b}` braces in `directories` lists if a
+> path contains other glob characters (`*`, `?`, or paired `[..]` brackets).
+> This undocumented Dependabot behavior may not be supported in the future.
+> Reliabot warns if these are present, split brace patterns like this instead:
+>
+> ```YAML
+>     directories:
+>       - some/path/{one,two}/*
+> ```
+>
+> ```YAML
+>     directories:
+>       - some/path/one/*
+>       - some/path/two/*
+> ```
+
+### Reliabot directory/glob matching
 
 In addition to the special meaning of trailing `/`, Reliabot directory matching
 supports some other special cases:
@@ -416,6 +478,11 @@ supports some other special cases:
 - Paths ending in `*` match as a prefix, but not exactly.
 - Paths ending in `/*` match subdirectories only.
 - Paths ending in `/` match the directory and all subdirectories.
+
+> ⚠️**Important**: For entries with `directories` lists with glob patterns, the
+> preceding matching logic for `keep` is applied to the literal glob pattern as
+> if it were a directory. Glob patterns in the list are _not_ matched against
+> the `keep` settings.
 
 Full details are in [the implementation][15].
 
@@ -480,7 +547,7 @@ If any indentation setting appears more than once, Reliabot uses the last one.
 
 > ⚠️**Important**: Indentation settings are **ignored** for comment lines,
 > which keep whatever indentation they already had. If you change indentation
-> settings, you may have to correct the indentation of comments, manually or
+> settings, you may have to correct the indentation of comments: manually or
 > with a YAML formatter. This is one reason YAML formatters in your
 > `.pre-commit-config.yaml` should come _after_ Reliabot.
 

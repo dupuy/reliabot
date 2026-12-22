@@ -44,11 +44,12 @@ from __future__ import annotations
 import _thread
 import argparse
 import contextlib
+import copy
 import os
 
 # init_regex_engine() may re-bind to re2
 # noinspection unused-imports
-import re  # noqa: TC003
+import re
 import signal
 import subprocess
 import sys
@@ -243,6 +244,15 @@ DEFAULT_INTERVAL = "monthly"
 DEFAULT_DAYS = 7
 
 DEPENDABOT_CONFIG = b"dependabot.yml"
+
+# Explains a new `directories` entry to the people who maintain the file.
+DIRECTORIES_COMMENT = """\
+All directories in one entry get the same options and open PR limits
+(the open PR limit is per-directory, or group if they are grouped).
+To give them different options, split them into copies of this entry
+(a directory must not be matched by multiple entries).
+Combining generated PRs is managed with `group:` configuration.
+"""
 
 DOCTEST_OPT = "--self-test"  # Command line option for running doctests.
 DOCTEST_OPTION_FLAGS = 0  # Modified by init_regex_engine() on re.error.
@@ -517,12 +527,11 @@ def bundle_rule(
 
 # Parent directories that cover subdirectories; see MULTI-PACKAGE.md.
 # TODO: read the parent's manifest to confirm that it configures a workspace:
-# "workspaces" in package.json, [workspace] in Cargo.toml, apps_path in
-# mix.exs, workspace: in pubspec.yaml, [tool.uv.workspace] in pyproject.toml.
-# TODO: warn about `npm-shrinkwrap.json`, which Dependabot doesn't support, so
-# it is neither a root nor an own file for `npm` (it still matches ECOS["npm"]).
+#   "workspaces" in package.json, [workspace] in Cargo.toml, apps_path in
+#   mix.exs, workspace: in pubspec.yaml, [tool.uv.workspace] in pyproject.toml.
+# TODO: warn about `npm-shrinkwrap.json`, which Dependabot doesn't support
 BUNDLE_RULES = (
-    # Subdirectories with just `*.gemspec` files (nested path gems) are covered.
+    # Only nested path gems with just `*.gemspec` files are covered.
     bundle_rule(
         "bundler",
         [{"gemfile", "gemfile.lock"}, {"gems.rb", "gems.locked"}],
@@ -884,7 +893,9 @@ def _run(optargv: list[str] | None) -> int:
 
         ecosystems = find_ecosystems(repo_dir, exclude.matcher("ignore"))
 
-        if update_dependabot_config(conf, ecosystems, exclude.matcher("keep")):
+        keep = exclude.matcher("keep")
+        indent = config_emitter(YAML(pure=PURE), settings)["sequence"]
+        if update_dependabot_config(conf, ecosystems, keep, indent):
             modified = True
             action = "write"
             dedup_warn(f"{update_status} '{d_name}'...")
@@ -1534,10 +1545,8 @@ def find_ecosystems(
     if not any_files:
         msg = f"'{fsdecode(path)}' has no files tracked by Git."
         raise RuntimeError(msg)
-    # TODO: what should happen if ecosystems=A,B,C and A>B and B>C ?
-    # (at a minimum, it should not depend on ordering in file)
-    # Checking `winner` presence in a copy of the names set prevents that.
-    # Validating SUPPRESSES at initialization handles the case of cycles.
+    # Checking `winner` presence in a copy of the names set keeps results from
+    # being ordering-dependent, init-time SUPPRESSES check prevents cycles.
     for names in ecosystems.values():
         all_names = names.copy()
         for winner, loser in SUPPRESSES.items():
@@ -1550,7 +1559,10 @@ def find_ecosystems(
 # FIXME: Too many local variables (17/15)
 # pylint: disable=too-many-locals
 def update_dependabot_config(
-    config: dict, ecosystems: dict[str, Any], kept: Callable[[str], bool]
+    config: dict,
+    ecosystems: dict[str, Any],
+    kept: Callable[[str], bool],
+    indent: int = 4,
 ) -> bool:
     """Update Dependabot configuration with discovered ecosystems.
 
@@ -1560,6 +1572,7 @@ def update_dependabot_config(
     :param config: YAML object, with parsed YAML, comments, etc. for updating.
     :param ecosystems: Mapping of paths to package ecosystem names.
     :param kept: Matching function that returns whether path is kept.
+    :param indent: column of the keys in an update entry, for comments.
     :returns: True if this function makes changes to the configuration.
     :raises ValueError: if configuration is invalid or is an unknown version.
 
@@ -1615,7 +1628,7 @@ def update_dependabot_config(
     """
     if config == {}:
         config["version"] = 2
-        config["updates"] = create_dependabot_config(ecosystems)
+        config["updates"] = create_dependabot_config(ecosystems, indent)
         empty = len(config["updates"]) == 0
         if empty:
             dedup_warn("Not creating Dependabot config that would be empty.")
@@ -1625,32 +1638,321 @@ def update_dependabot_config(
     confs = config["updates"]
 
     try:
-        changed = False
-        for directory, ecosystem_list in sorted(ecosystems.items()):
-            for ecosystem in ecosystem_list:
-                if not find_conf(confs, directory, ecosystem):
-                    add_conf(config, directory, ecosystem)
-                    changed = True
-        obsolete = []
-        for conf in confs:
-            pkg_dir = conf["directory"]
-            if kept(pkg_dir):
-                continue
-            pkg_eco = conf["package-ecosystem"]
-            if pkg_dir not in ecosystems or pkg_eco not in ecosystems[pkg_dir]:
-                obsolete.append(conf)
-        # Separate removal loop necessary to avoid modifying live iterator.
-        for conf in obsolete:
-            subdir = conf["directory"]
-            eco = conf["package-ecosystem"]
-            confs.remove(conf)
-            dedup_warn(f"Removed obsolete '{eco}' entry in '{subdir}'")
-            changed = True
-
+        added = add_missing_confs(config, ecosystems, indent)
+        removed = remove_obsolete_confs(confs, ecosystems, kept)
     except (KeyError, TypeError) as config_err:
         msg = "Invalid Dependabot configuration"
         raise ValueError(msg) from config_err
+    return added or removed
+
+
+def add_missing_confs(
+    config: dict, ecosystems: dict[str, Any], indent: int = 4
+) -> bool:
+    """Add configuration for ecosystem directories that no entry covers.
+
+    If an ecosystem has exactly one entry and it uses `directories`, new
+    directories join that list. A new ecosystem found in several directories
+    gets one `directories` entry. Otherwise each directory gets its own entry.
+
+    :param config: parsed Dependabot configuration.
+    :param ecosystems: Mapping of paths to package ecosystem names.
+    :param indent: column of the keys in an update entry, for comments.
+    :returns: True if this function makes changes to the configuration.
+    """
+    confs = config["updates"]
+    missing = [
+        (directory, eco)
+        for directory, names in sorted(ecosystems.items())
+        for eco in sorted(names)
+        if not find_conf(confs, directory, eco)
+    ]
+    existing: dict[str, list] = defaultdict(list)
+    for conf in confs:
+        existing[conf["package-ecosystem"]].append(conf)
+    new_dirs: dict[str, list[str]] = defaultdict(list)
+    for directory, eco in missing:
+        new_dirs[eco].append(directory)
+
+    for directory, eco in missing:
+        same = existing.get(eco, [])
+        if len(same) == 1 and "directories" in same[0]:
+            dirs = same[0]["directories"]
+            set_items(dirs, [*dirs, directory])
+            dedup_warn(f"Added '{directory}' to '{eco}' directories")
+        elif not same and len(new_dirs[eco]) > 1:
+            if directory == new_dirs[eco][0]:
+                add_directories_conf(config, new_dirs[eco], eco, indent)
+        else:
+            add_conf(config, directory, eco)
+    return bool(missing)
+
+
+def remove_obsolete_confs(
+    confs: list, ecosystems: dict[str, Any], kept: Callable[[str], bool]
+) -> bool:
+    """Remove directories and entries that no longer match any ecosystem.
+
+    A `directories` item stays if it is kept, or if it (or its glob) matches
+    a directory with that ecosystem. An entry goes when no directory is left.
+
+    :param confs: list of Dependabot update configurations.
+    :param ecosystems: Mapping of paths to package ecosystem names.
+    :param kept: Matching function that returns whether path is kept.
+    :returns: True if this function makes changes to the configuration.
+    """
+    changed = False
+    obsolete = []
+    for conf in confs:
+        eco = conf["package-ecosystem"]
+        if "directories" not in conf:
+            path = conf["directory"]
+            if not (kept(path) or eco in ecosystems.get(path, ())):
+                obsolete.append((conf, [path]))
+            continue
+        dirs = conf["directories"]
+        found = [path for path, names in ecosystems.items() if eco in names]
+        stale = [
+            spec
+            for spec in dirs
+            if not kept(spec)
+            and not any(directory_matches(spec, path) for path in found)
+        ]
+        if len(stale) == len(dirs):
+            obsolete.append((conf, stale))
+        elif stale:
+            set_items(dirs, [spec for spec in dirs if spec not in stale])
+            for spec in stale:
+                dedup_warn(f"Removed obsolete '{spec}' from '{eco}' entry")
+            changed = True
+    # Separate removal loop necessary to avoid modifying live iterator.
+    for conf, paths in obsolete:
+        confs.remove(conf)
+        names = "', '".join(paths)
+        eco = conf["package-ecosystem"]
+        dedup_warn(f"Removed obsolete '{eco}' entry in '{names}'")
+        changed = True
     return changed
+
+
+def directory_matches(spec: str, path: str) -> bool:
+    r"""Check whether an item of `directories` covers a directory.
+
+    This follows dependabot-core, which treats items containing `*`, `?` or
+    `[...]` as globs for Ruby's `Dir.glob` with `File::FNM_DOTMATCH`.
+
+    The translation to a regular expression is done here because Reliabot uses
+    RE2 when available. `wcmatch` generates lookaheads, and `glob.translate`
+    (Python 3.13+) ends patterns with `\Z` before Python 3.14; RE2 rejects
+    both. Neither follows all of the `Dir.glob` rules either.
+
+    :param spec: directory name or glob from the configuration.
+    :param path: directory found in the repository, starting with `/`.
+    :returns: True if `spec` covers `path`.
+
+    >>> directory_matches("apps/a/", "/apps/a")
+    True
+    >>> directory_matches("/[z-a]", "/b")
+    False
+    >>> paths = ["/", "/apps", "/apps/a", "/apps/.b", "/apps/a/c", "/lib"]
+    >>> for spec in ("/apps/*", "/apps/**", "/apps/**/*", "**/apps/*", "*"):
+    ...     print(spec, [p for p in paths if directory_matches(spec, p)])
+    /apps/* ['/apps', '/apps/a', '/apps/.b']
+    /apps/** ['/apps', '/apps/a', '/apps/.b']
+    /apps/**/* ['/apps', '/apps/a', '/apps/.b', '/apps/a/c']
+    **/apps/* ['/apps/a', '/apps/.b']
+    * ['/', '/apps', '/lib']
+    """
+    # TODO: re-evaluate using bespoke match code after 3.13 support ends
+    spec = spec.strip("/")
+    path = path.strip("/")
+    # Dependabot won't expand braces unless other glob characters are present
+    if not ("*" in spec or "?" in spec or ("[" in spec and "]" in spec)):
+        return spec == path
+    # TODO: warn() if glob has un-escaped "{" or "}" braces
+    #   (it's undocumented Dependabot behavior and Reliabot may drop support)
+    parts = path.split("/") if path else []
+    try:
+        return any(
+            segments_match(glob.split("/"), parts)
+            for glob in expand_braces(spec)
+        )
+    except re.error:  # e.g. a reversed range like [z-a]
+        return False
+
+
+def expand_braces(glob: str) -> list[str]:
+    """Expand `{a,b}` alternatives, as `Dir.glob` does before matching.
+
+    :param glob: glob pattern.
+    :returns: the patterns without braces.
+
+    >>> expand_braces("{a,b/c}/{d,e}")
+    ['a/d', 'a/e', 'b/c/d', 'b/c/e']
+    """
+    if not (braces := re.search(r"[{]([^{}]*)[}]", glob)):
+        return [glob]
+    head, tail = glob[: braces.start()], glob[braces.end() :]
+    return [
+        expanded
+        for choice in braces.group(1).split(",")
+        for expanded in expand_braces(head + choice + tail)
+    ]
+
+
+def segments_match(
+    globs: list[str], parts: list[str], *, literal: bool = True
+) -> bool:
+    """Match glob path segments against directory path segments.
+
+    :param globs: `/`-separated segments of a pattern without braces.
+    :param parts: `/`-separated segments of a directory path.
+    :param literal: whether all earlier segments of the pattern were literal.
+    :returns: True if they match.
+    """
+    if not globs:
+        return not parts
+    glob, rest = globs[0], globs[1:]
+    if glob == "**" and rest:  # Zero or more directories.
+        # With no directory consumed, only a wildcard can still match ".".
+        zero = literal and any(char in rest[0] for char in "*?[")
+        return segments_match(rest, parts, literal=zero) or (
+            bool(parts) and segments_match(globs, parts[1:], literal=False)
+        )
+    magic = any(char in glob for char in "*?[")
+    regex = re.compile(segment_regex(glob))
+    # After a literal prefix, a wildcard also matches "." (the parent itself).
+    if (
+        magic
+        and literal
+        and regex.fullmatch(".")
+        and segments_match(rest, parts, literal=False)
+    ):
+        return True
+    return (
+        bool(parts)
+        and regex.fullmatch(parts[0]) is not None
+        and segments_match(rest, parts[1:], literal=literal and not magic)
+    )
+
+
+def segment_regex(glob: str) -> str:
+    """Translate one path segment of a glob into a regular expression.
+
+    :param glob: pattern for a single file name.
+    :returns: an equivalent regular expression.
+    """
+    parts = []
+    for match in re.finditer(r"[*]+|[?]|\[[^]]+\]|.", glob):
+        piece = match.group()
+        if piece.startswith("*"):
+            parts.append(".*")
+        elif piece == "?":
+            parts.append(".")
+        elif len(piece) > 1 and piece.startswith("["):
+            body = piece[1:-1].replace("\\", "\\\\")
+            if body.startswith("!"):
+                body = "^" + body[1:]
+            parts.append(f"[{body}]")
+        else:
+            parts.append(re.escape(piece))
+    return "".join(parts)
+
+
+def set_items(seq: list, items: list[str]) -> None:
+    """Replace the items of a YAML list, keeping comments where they belong.
+
+    ruamel.yaml stores the comment lines and blank lines that follow an item
+    with that item. Inline comments stay with their item, comment lines stay in
+    place, and whatever follows the list stays after its new last item.
+
+    :param seq: list to change in place.
+    :param items: new items, in order.
+    """
+    if not isinstance(seq, CommentedSeq) or not seq.ca.items:
+        seq[:] = items
+        return
+
+    old = list(seq)
+    tokens = {index: entry[0] for index, entry in seq.ca.items.items()}
+    inline: dict[str, str] = {}
+    below: dict[str, str] = {}
+    for index, token in tokens.items():
+        if token is None:
+            continue
+        first, newline, rest = token.value.partition("\n")
+        if first:
+            inline[old[index]] = first
+        below[old[index]] = rest if newline else ""
+    tail = below.pop(old[-1], "")
+    # Comment lines after a removed item move up to the previous survivor.
+    survivor = None
+    orphans = ""
+    for item in old:
+        if item in items:
+            survivor = item
+        else:
+            lines = below.pop(item, "")
+            if lines.strip():
+                if survivor is None:
+                    orphans += lines
+                else:
+                    below[survivor] += lines
+    below[items[-1]] = below.get(items[-1], "") + tail
+
+    seq[:] = items
+    seq.ca.items.clear()
+    template = next((token for token in tokens.values() if token), None)
+    if orphans and template:  # They preceded what is now the first item.
+        if seq.ca.comment and seq.ca.comment[1]:
+            last = seq.ca.comment[1][-1]
+            last.value += orphans
+        else:
+            token = copy.deepcopy(template)
+            token.value = orphans.lstrip(" ")
+            token.start_mark.column = len(orphans) - len(token.value)
+            seq.ca.comment = [None, [token]]
+    for index, item in enumerate(items):
+        first = inline.get(item, "")
+        rest = below.get(item, "")
+        if template is None or not (first or rest):
+            continue
+        # Copy the item's own token, which records its inline comment column.
+        token = copy.deepcopy(
+            tokens.get(old.index(item) if item in old else -1) or template
+        )
+        token.value = f"{first}\n{rest}"
+        seq.ca.items[index] = [token, None, None, None]
+
+
+def check_directories(conf: CommentedMap | dict) -> str | None:
+    """Check that an update has a valid `directory` or `directories`.
+
+    :param conf: one entry of the Dependabot `updates` list.
+    :returns: the end of an error message, or None if the entry is valid.
+    :raises KeyError: if the entry has neither key.
+
+    >>> check_directories({"directory": "/"})
+    >>> check_directories({"directories": ["/a", "/b"]})
+    >>> check_directories({"directories": "/a"})
+    ": update 'directories' isn't a list of strings"
+    >>> check_directories({"directory": "/", "directories": ["/a"]})
+    ": update has both 'directory' and 'directories'"
+    """
+    if "directories" not in conf:
+        if not isinstance(conf["directory"], str):
+            return ": update 'directory' isn't a string"
+        return None
+    if "directory" in conf:
+        return ": update has both 'directory' and 'directories'"
+    dirs = conf["directories"]
+    if not (
+        isinstance(dirs, (CommentedSeq, list))
+        and dirs
+        and all(isinstance(item, str) for item in dirs)
+    ):
+        return ": update 'directories' isn't a list of strings"
+    return None
 
 
 def validate_dependabot_config(config: CommentedMap | dict) -> None:
@@ -1691,10 +1993,11 @@ def validate_dependabot_config(config: CommentedMap | dict) -> None:
             msg = ": 'updates' isn't a list"
         else:
             for conf in confs:
-                for str_prop in ["directory", "package-ecosystem"]:
-                    if not isinstance(conf[str_prop], str):
-                        msg = f": update '{str_prop}' isn't a string"
-                        break
+                if msg := check_directories(conf):
+                    break
+                if not isinstance(conf["package-ecosystem"], str):
+                    msg = ": update 'package-ecosystem' isn't a string"
+                    break
                 if not isinstance(conf["schedule"], (CommentedMap, dict)):
                     msg = ": update 'schedule' isn't a dict"
                     break
@@ -1712,12 +2015,15 @@ def validate_dependabot_config(config: CommentedMap | dict) -> None:
         raise ValueError(msg)
 
 
-def create_dependabot_config(ecosystems: dict[str, set]) -> list[dict]:
+def create_dependabot_config(
+    ecosystems: dict[str, set], indent: int = 4
+) -> list[dict]:
     """Create a new Dependabot configuration for discovered ecosystems.
 
     TODO: Use a template mechanism for configuring each ecosystem type
 
     :param ecosystems: mapping of paths to package ecosystem names.
+    :param indent: column of the keys in an update entry, for comments.
     :returns: list of updates entries for parsed YAML Dependabot configuration.
 
     >>> (yaml := YAML()).indent(mapping=2, sequence=4, offset=2)
@@ -1739,9 +2045,7 @@ def create_dependabot_config(ecosystems: dict[str, set]) -> list[dict]:
       default-days: 7
     """
     config: dict[str, list[dict]] = {"updates": []}
-    for directory, ecosystem_list in sorted(ecosystems.items()):
-        for ecosystem in sorted(ecosystem_list):
-            add_conf(config, directory, ecosystem)
+    add_missing_confs(config, ecosystems, indent)
     return config["updates"]
 
 
@@ -1812,7 +2116,13 @@ def find_conf(update_confs: list[dict], subdir: str, ecosystem: str) -> bool:
     :returns: True if a matching update configuration is found, else False.
     """
     for uc in update_confs:  # pylint: disable=invalid-name
-        if uc["package-ecosystem"] == ecosystem and uc["directory"] == subdir:
+        if uc["package-ecosystem"] != ecosystem:
+            continue
+        if "directories" in uc:
+            specs = uc["directories"]
+            if any(directory_matches(spec, subdir) for spec in specs):
+                return True
+        elif uc["directory"] == subdir:
             return True
     return False
 
@@ -1849,6 +2159,45 @@ def add_conf(config: dict, subdir: str, eco: str) -> None:
             "cooldown": {"default-days": DEFAULT_DAYS},
         }
     )
+
+
+def add_directories_conf(
+    config: dict, subdirs: list[str], eco: str, indent: int = 4
+) -> None:
+    """Add one `directories` update entry for several directories.
+
+    :param config: parsed Dependabot configuration.
+    :param subdirs: directories for Dependabot checks.
+    :param eco: package ecosystem type.
+    :param indent: column of the keys in an update entry, for the comment.
+
+    >>> conf = {"updates": []}
+    >>> add_directories_conf(conf, ["/a", "/b"], "pub")
+    >>> YAML().dump(conf, sys.stdout)  # doctest: +ELLIPSIS
+    updates:
+    - package-ecosystem: pub
+        # All directories in one entry ...
+        # (the open PR limit ...
+        # To give them different options, ...
+        # (a directory ...
+        # Combining generated PRs ...
+      directories:
+      - /a
+      - /b
+      schedule:
+        interval: monthly
+      cooldown:
+        default-days: 7
+    """
+    entry = CommentedMap()
+    entry["package-ecosystem"] = eco
+    entry["directories"] = CommentedSeq(subdirs)
+    entry["schedule"] = {"interval": DEFAULT_INTERVAL}
+    entry["cooldown"] = {"default-days": DEFAULT_DAYS}
+    entry.yaml_set_comment_before_after_key(
+        "directories", before=DIRECTORIES_COMMENT, indent=indent
+    )
+    config["updates"].append(entry)
 
 
 def update_pre_commit_files(subdir: str = ".") -> int:
@@ -2031,8 +2380,10 @@ _CHECK_GIT_REPOSITORY = "check_git_repository"
 _CONFIG_EMITTER = "config_emitter"
 _EXCLUSIONS_MATCH = "Exclusions.match"
 _FIND_ECOSYSTEMS = "find_ecosystems"
+_GLOB_PATTERNS = "directory_matches"
 _LOAD_ALIASES = "load_dependabot_config"
 _MAIN = "main"
+_MULTI_DIRECTORY = "update_dependabot_config_directories"
 _SAFE_DUMP = "safe_dump"
 _UPDATE_PRE_COMMIT_FILE_PATTERNS = "update_pre_commit_file_patterns"
 _VALIDATE_DEPENDABOT_CONFIG = "validate_dependabot_config"
@@ -2312,6 +2663,435 @@ while parsing a flow mapping
 True
 >>> sys.stderr = stderr
 >>> os.unlink(invalid_file)
+""",
+    # https://github.com/dupuy/reliabot/issues/584
+    _MULTI_DIRECTORY: r"""
+>>> yaml = YAML()
+>>> yaml.indent(mapping=2, sequence=4, offset=2)
+>>> conf = yaml.load('''\
+... version: 2
+... updates:
+...   - package-ecosystem: terraform
+...     directories:
+...       - /old  # inline old
+...       # about a
+...       - /a  # inline a
+...     schedule:
+...       interval: weekly
+...
+...   # about npm
+...   - package-ecosystem: npm
+...     directory: /web
+...     schedule:
+...       interval: weekly
+... ''')
+>>> ecos = {"/a": {"terraform"}, "/b": {"terraform"}, "/web": {"npm"}}
+>>> dont_keep = lambda path: False
+>>> stderr = sys.stderr
+>>> sys.stderr = sys.stdout
+>>> update_dependabot_config(conf, ecos, dont_keep)
+Added '/b' to 'terraform' directories
+Removed obsolete '/old' from 'terraform' entry
+True
+>>> yaml.dump(conf, sys.stdout)
+version: 2
+updates:
+  - package-ecosystem: terraform
+    directories:
+      # about a
+      - /a  # inline a
+      - /b
+    schedule:
+      interval: weekly
+<BLANKLINE>
+  # about npm
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+>>> update_dependabot_config(conf, ecos, dont_keep)
+False
+
+With several entries for an ecosystem, a new directory gets its own entry.
+A glob covers new matching directories.
+
+>>> globs = ["/apps/*", "/gone"]
+>>> weekly = {"interval": "weekly"}
+>>> conf = {"version": 2, "updates": [
+...     {"package-ecosystem": "npm", "directories": list(globs), "schedule": weekly},
+...     {"package-ecosystem": "pip", "directories": list(globs), "schedule": weekly},
+...     {"package-ecosystem": "npm", "directory": "/web", "schedule": weekly},
+... ]}
+>>> ecos = {"/apps/a": {"npm"}, "/gone": {"pip"}, "/web": {"npm"},
+...         "/tool": {"npm"}}
+>>> update_dependabot_config(conf, ecos, dont_keep)
+Removed obsolete '/gone' from 'npm' entry
+Removed obsolete '/apps/*' from 'pip' entry
+True
+>>> [u.get("directories", u.get("directory")) for u in conf["updates"]]
+[['/apps/*'], ['/gone'], '/web', '/tool']
+
+An entry goes when none of its directories remain, unless "keep" matches.
+
+>>> keep = Exclusions(["keep"])
+>>> keep.add("keep", "apps/")
+>>> update_dependabot_config(conf, {"/web": {"npm"}, "/tool": {"npm"}},
+...                          keep.matcher("keep"))
+Removed obsolete 'pip' entry in '/gone'
+True
+>>> sys.stderr = stderr
+""",
+    # Expected results were generated with Ruby 3.3.6, using
+    # Dir.glob(pattern, File::FNM_DOTMATCH) and keeping only directories.
+    _GLOB_PATTERNS: r"""
+>>> paths = '''
+... / /.github /.github/w /apps /apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y
+... /lib /libs /libs/z /x /x/apps /x/apps/q
+... '''.split()
+>>> expected = {  # matched directories: patterns
+...     '''/ /.github /apps /lib /libs /x''':
+...     '''* **''',
+...     "":
+...     '''x? x[!2] apps/lib* */c a/* a/** a/x? a/lib* a/[al]* a/.* a/x[!2]
+...     x?/apps x?/* x?/** x?/a x?/x? x?/lib* x?/[al]* x?/{lib,apps} x?/.* x?/c
+...     x?/x[!2] lib*/apps lib*/a lib*/x? lib*/lib* lib*/[al]* lib*/{lib,apps}
+...     lib*/.* lib*/c lib*/x[!2] [al]*/apps [al]*/lib* [al]*/{lib,apps}
+...     [al]*/c {lib,apps}/lib* .*/a .*/x? .*/c .*/x[!2] c/* c/** c/x? c/lib*
+...     c/[al]* c/.* c/x[!2] x[!2]/apps x[!2]/* x[!2]/** x[!2]/a x[!2]/x?
+...     x[!2]/lib* x[!2]/[al]* x[!2]/{lib,apps} x[!2]/.* x[!2]/c x[!2]/x[!2]
+...     apps/apps/* apps/apps/** apps/apps/x? apps/apps/lib* apps/apps/[al]*
+...     apps/apps/.* apps/apps/x[!2] apps/*/apps apps/*/lib* apps/*/{lib,apps}
+...     apps/**/apps apps/**/lib* apps/**/{lib,apps} apps/a/x? apps/a/lib*
+...     apps/a/[al]* apps/a/x[!2] apps/x?/apps apps/x?/a apps/x?/x?
+...     apps/x?/lib* apps/x?/[al]* apps/x?/{lib,apps} apps/x?/.* apps/x?/c
+...     apps/x?/x[!2] apps/lib*/apps apps/lib*/* apps/lib*/** apps/lib*/a
+...     apps/lib*/x? apps/lib*/lib* apps/lib*/[al]* apps/lib*/{lib,apps}
+...     apps/lib*/.* apps/lib*/c apps/lib*/x[!2] apps/[al]*/apps apps/[al]*/a
+...     apps/[al]*/x? apps/[al]*/lib* apps/[al]*/[al]* apps/[al]*/{lib,apps}
+...     apps/[al]*/.* apps/[al]*/x[!2] apps/{lib,apps}/* apps/{lib,apps}/**
+...     apps/{lib,apps}/x? apps/{lib,apps}/lib* apps/{lib,apps}/[al]*
+...     apps/{lib,apps}/.* apps/{lib,apps}/x[!2] apps/.*/apps apps/.*/lib*
+...     apps/.*/{lib,apps} apps/.*/c apps/c/* apps/c/** apps/c/x? apps/c/lib*
+...     apps/c/[al]* apps/c/.* apps/c/x[!2] apps/x[!2]/apps apps/x[!2]/a
+...     apps/x[!2]/x? apps/x[!2]/lib* apps/x[!2]/[al]* apps/x[!2]/{lib,apps}
+...     apps/x[!2]/.* apps/x[!2]/c apps/x[!2]/x[!2] */apps/apps */apps/lib*
+...     */apps/{lib,apps} */apps/c */*/lib* */a/apps */a/a */a/x? */a/lib*
+...     */a/[al]* */a/{lib,apps} */a/.* */a/x[!2] */x?/apps */x?/a */x?/x?
+...     */x?/lib* */x?/[al]* */x?/{lib,apps} */x?/.* */x?/c */x?/x[!2]
+...     */lib*/apps */lib*/a */lib*/x? */lib*/lib* */lib*/[al]*
+...     */lib*/{lib,apps} */lib*/.* */lib*/c */lib*/x[!2] */[al]*/apps
+...     */[al]*/lib* */[al]*/{lib,apps} */{lib,apps}/apps */{lib,apps}/lib*
+...     */{lib,apps}/{lib,apps} */{lib,apps}/c */.*/apps */.*/a */.*/x?
+...     */.*/lib* */.*/[al]* */.*/{lib,apps} */.*/.* */.*/c */.*/x[!2] */c/apps
+...     */c/* */c/** */c/a */c/x? */c/lib* */c/[al]* */c/{lib,apps} */c/.*
+...     */c/c */c/x[!2] */x[!2]/apps */x[!2]/a */x[!2]/x? */x[!2]/lib*
+...     */x[!2]/[al]* */x[!2]/{lib,apps} */x[!2]/.* */x[!2]/c */x[!2]/x[!2]
+...     **/apps/apps **/apps/lib* **/apps/{lib,apps} **/apps/c **/a/apps **/a/a
+...     **/a/x? **/a/lib* **/a/[al]* **/a/{lib,apps} **/a/.* **/a/x[!2]
+...     **/x?/apps **/x?/a **/x?/x? **/x?/lib* **/x?/[al]* **/x?/{lib,apps}
+...     **/x?/.* **/x?/c **/x?/x[!2] **/lib*/apps **/lib*/a **/lib*/x?
+...     **/lib*/lib* **/lib*/[al]* **/lib*/{lib,apps} **/lib*/.* **/lib*/c
+...     **/lib*/x[!2] **/[al]*/apps **/[al]*/lib* **/[al]*/{lib,apps}
+...     **/{lib,apps}/apps **/{lib,apps}/lib* **/{lib,apps}/{lib,apps}
+...     **/{lib,apps}/c **/.*/a **/.*/x? **/.*/c **/.*/x[!2] **/c/apps **/c/*
+...     **/c/** **/c/a **/c/x? **/c/lib* **/c/[al]* **/c/{lib,apps} **/c/.*
+...     **/c/c **/c/x[!2] **/x[!2]/apps **/x[!2]/a **/x[!2]/x? **/x[!2]/lib*
+...     **/x[!2]/[al]* **/x[!2]/{lib,apps} **/x[!2]/.* **/x[!2]/c
+...     **/x[!2]/x[!2] a/apps/* a/apps/** a/apps/x? a/apps/lib* a/apps/[al]*
+...     a/apps/.* a/apps/x[!2] a/*/apps a/*/* a/*/** a/*/a a/*/x? a/*/lib*
+...     a/*/[al]* a/*/{lib,apps} a/*/.* a/*/c a/*/x[!2] a/**/apps a/**/*
+...     a/**/** a/**/a a/**/x? a/**/lib* a/**/[al]* a/**/{lib,apps} a/**/.*
+...     a/**/c a/**/x[!2] a/a/* a/a/** a/a/x? a/a/lib* a/a/[al]* a/a/.*
+...     a/a/x[!2] a/x?/apps a/x?/* a/x?/** a/x?/a a/x?/x? a/x?/lib* a/x?/[al]*
+...     a/x?/{lib,apps} a/x?/.* a/x?/c a/x?/x[!2] a/lib*/apps a/lib*/*
+...     a/lib*/** a/lib*/a a/lib*/x? a/lib*/lib* a/lib*/[al]* a/lib*/{lib,apps}
+...     a/lib*/.* a/lib*/c a/lib*/x[!2] a/[al]*/apps a/[al]*/* a/[al]*/**
+...     a/[al]*/a a/[al]*/x? a/[al]*/lib* a/[al]*/[al]* a/[al]*/{lib,apps}
+...     a/[al]*/.* a/[al]*/c a/[al]*/x[!2] a/{lib,apps}/* a/{lib,apps}/**
+...     a/{lib,apps}/x? a/{lib,apps}/lib* a/{lib,apps}/[al]* a/{lib,apps}/.*
+...     a/{lib,apps}/x[!2] a/.*/apps a/.*/* a/.*/** a/.*/a a/.*/x? a/.*/lib*
+...     a/.*/[al]* a/.*/{lib,apps} a/.*/.* a/.*/c a/.*/x[!2] a/c/* a/c/**
+...     a/c/x? a/c/lib* a/c/[al]* a/c/.* a/c/x[!2] a/x[!2]/apps a/x[!2]/*
+...     a/x[!2]/** a/x[!2]/a a/x[!2]/x? a/x[!2]/lib* a/x[!2]/[al]*
+...     a/x[!2]/{lib,apps} a/x[!2]/.* a/x[!2]/c a/x[!2]/x[!2] x?/apps/apps
+...     x?/apps/* x?/apps/** x?/apps/a x?/apps/x? x?/apps/lib* x?/apps/[al]*
+...     x?/apps/{lib,apps} x?/apps/.* x?/apps/c x?/apps/x[!2] x?/*/apps x?/*/*
+...     x?/*/** x?/*/a x?/*/x? x?/*/lib* x?/*/[al]* x?/*/{lib,apps} x?/*/.*
+...     x?/*/c x?/*/x[!2] x?/**/apps x?/**/* x?/**/** x?/**/a x?/**/x?
+...     x?/**/lib* x?/**/[al]* x?/**/{lib,apps} x?/**/.* x?/**/c x?/**/x[!2]
+...     x?/a/apps x?/a/* x?/a/** x?/a/a x?/a/x? x?/a/lib* x?/a/[al]*
+...     x?/a/{lib,apps} x?/a/.* x?/a/c x?/a/x[!2] x?/x?/apps x?/x?/* x?/x?/**
+...     x?/x?/a x?/x?/x? x?/x?/lib* x?/x?/[al]* x?/x?/{lib,apps} x?/x?/.*
+...     x?/x?/c x?/x?/x[!2] x?/lib*/apps x?/lib*/* x?/lib*/** x?/lib*/a
+...     x?/lib*/x? x?/lib*/lib* x?/lib*/[al]* x?/lib*/{lib,apps} x?/lib*/.*
+...     x?/lib*/c x?/lib*/x[!2] x?/[al]*/apps x?/[al]*/* x?/[al]*/** x?/[al]*/a
+...     x?/[al]*/x? x?/[al]*/lib* x?/[al]*/[al]* x?/[al]*/{lib,apps}
+...     x?/[al]*/.* x?/[al]*/c x?/[al]*/x[!2] x?/{lib,apps}/apps
+...     x?/{lib,apps}/* x?/{lib,apps}/** x?/{lib,apps}/a x?/{lib,apps}/x?
+...     x?/{lib,apps}/lib* x?/{lib,apps}/[al]* x?/{lib,apps}/{lib,apps}
+...     x?/{lib,apps}/.* x?/{lib,apps}/c x?/{lib,apps}/x[!2] x?/.*/apps x?/.*/*
+...     x?/.*/** x?/.*/a x?/.*/x? x?/.*/lib* x?/.*/[al]* x?/.*/{lib,apps}
+...     x?/.*/.* x?/.*/c x?/.*/x[!2] x?/c/apps x?/c/* x?/c/** x?/c/a x?/c/x?
+...     x?/c/lib* x?/c/[al]* x?/c/{lib,apps} x?/c/.* x?/c/c x?/c/x[!2]
+...     x?/x[!2]/apps x?/x[!2]/* x?/x[!2]/** x?/x[!2]/a x?/x[!2]/x?
+...     x?/x[!2]/lib* x?/x[!2]/[al]* x?/x[!2]/{lib,apps} x?/x[!2]/.* x?/x[!2]/c
+...     x?/x[!2]/x[!2] lib*/apps/apps lib*/apps/* lib*/apps/** lib*/apps/a
+...     lib*/apps/x? lib*/apps/lib* lib*/apps/[al]* lib*/apps/{lib,apps}
+...     lib*/apps/.* lib*/apps/c lib*/apps/x[!2] lib*/*/apps lib*/*/* lib*/*/**
+...     lib*/*/a lib*/*/x? lib*/*/lib* lib*/*/[al]* lib*/*/{lib,apps} lib*/*/.*
+...     lib*/*/c lib*/*/x[!2] lib*/**/apps lib*/**/a lib*/**/x? lib*/**/lib*
+...     lib*/**/[al]* lib*/**/{lib,apps} lib*/**/.* lib*/**/c lib*/**/x[!2]
+...     lib*/a/apps lib*/a/* lib*/a/** lib*/a/a lib*/a/x? lib*/a/lib*
+...     lib*/a/[al]* lib*/a/{lib,apps} lib*/a/.* lib*/a/c lib*/a/x[!2]
+...     lib*/x?/apps lib*/x?/* lib*/x?/** lib*/x?/a lib*/x?/x? lib*/x?/lib*
+...     lib*/x?/[al]* lib*/x?/{lib,apps} lib*/x?/.* lib*/x?/c lib*/x?/x[!2]
+...     lib*/lib*/apps lib*/lib*/* lib*/lib*/** lib*/lib*/a lib*/lib*/x?
+...     lib*/lib*/lib* lib*/lib*/[al]* lib*/lib*/{lib,apps} lib*/lib*/.*
+...     lib*/lib*/c lib*/lib*/x[!2] lib*/[al]*/apps lib*/[al]*/* lib*/[al]*/**
+...     lib*/[al]*/a lib*/[al]*/x? lib*/[al]*/lib* lib*/[al]*/[al]*
+...     lib*/[al]*/{lib,apps} lib*/[al]*/.* lib*/[al]*/c lib*/[al]*/x[!2]
+...     lib*/{lib,apps}/apps lib*/{lib,apps}/* lib*/{lib,apps}/**
+...     lib*/{lib,apps}/a lib*/{lib,apps}/x? lib*/{lib,apps}/lib*
+...     lib*/{lib,apps}/[al]* lib*/{lib,apps}/{lib,apps} lib*/{lib,apps}/.*
+...     lib*/{lib,apps}/c lib*/{lib,apps}/x[!2] lib*/.*/apps lib*/.*/*
+...     lib*/.*/** lib*/.*/a lib*/.*/x? lib*/.*/lib* lib*/.*/[al]*
+...     lib*/.*/{lib,apps} lib*/.*/.* lib*/.*/c lib*/.*/x[!2] lib*/c/apps
+...     lib*/c/* lib*/c/** lib*/c/a lib*/c/x? lib*/c/lib* lib*/c/[al]*
+...     lib*/c/{lib,apps} lib*/c/.* lib*/c/c lib*/c/x[!2] lib*/x[!2]/apps
+...     lib*/x[!2]/* lib*/x[!2]/** lib*/x[!2]/a lib*/x[!2]/x? lib*/x[!2]/lib*
+...     lib*/x[!2]/[al]* lib*/x[!2]/{lib,apps} lib*/x[!2]/.* lib*/x[!2]/c
+...     lib*/x[!2]/x[!2] [al]*/apps/apps [al]*/apps/* [al]*/apps/**
+...     [al]*/apps/a [al]*/apps/x? [al]*/apps/lib* [al]*/apps/[al]*
+...     [al]*/apps/{lib,apps} [al]*/apps/.* [al]*/apps/c [al]*/apps/x[!2]
+...     [al]*/*/apps [al]*/*/a [al]*/*/x? [al]*/*/lib* [al]*/*/[al]*
+...     [al]*/*/{lib,apps} [al]*/*/.* [al]*/*/x[!2] [al]*/**/apps [al]*/**/lib*
+...     [al]*/**/{lib,apps} [al]*/a/apps [al]*/a/a [al]*/a/x? [al]*/a/lib*
+...     [al]*/a/[al]* [al]*/a/{lib,apps} [al]*/a/.* [al]*/a/x[!2] [al]*/x?/apps
+...     [al]*/x?/a [al]*/x?/x? [al]*/x?/lib* [al]*/x?/[al]* [al]*/x?/{lib,apps}
+...     [al]*/x?/.* [al]*/x?/c [al]*/x?/x[!2] [al]*/lib*/apps [al]*/lib*/*
+...     [al]*/lib*/** [al]*/lib*/a [al]*/lib*/x? [al]*/lib*/lib*
+...     [al]*/lib*/[al]* [al]*/lib*/{lib,apps} [al]*/lib*/.* [al]*/lib*/c
+...     [al]*/lib*/x[!2] [al]*/[al]*/apps [al]*/[al]*/a [al]*/[al]*/x?
+...     [al]*/[al]*/lib* [al]*/[al]*/[al]* [al]*/[al]*/{lib,apps}
+...     [al]*/[al]*/.* [al]*/[al]*/x[!2] [al]*/{lib,apps}/apps
+...     [al]*/{lib,apps}/* [al]*/{lib,apps}/** [al]*/{lib,apps}/a
+...     [al]*/{lib,apps}/x? [al]*/{lib,apps}/lib* [al]*/{lib,apps}/[al]*
+...     [al]*/{lib,apps}/{lib,apps} [al]*/{lib,apps}/.* [al]*/{lib,apps}/c
+...     [al]*/{lib,apps}/x[!2] [al]*/.*/apps [al]*/.*/* [al]*/.*/** [al]*/.*/a
+...     [al]*/.*/x? [al]*/.*/lib* [al]*/.*/[al]* [al]*/.*/{lib,apps}
+...     [al]*/.*/.* [al]*/.*/c [al]*/.*/x[!2] [al]*/c/apps [al]*/c/* [al]*/c/**
+...     [al]*/c/a [al]*/c/x? [al]*/c/lib* [al]*/c/[al]* [al]*/c/{lib,apps}
+...     [al]*/c/.* [al]*/c/c [al]*/c/x[!2] [al]*/x[!2]/apps [al]*/x[!2]/a
+...     [al]*/x[!2]/x? [al]*/x[!2]/lib* [al]*/x[!2]/[al]*
+...     [al]*/x[!2]/{lib,apps} [al]*/x[!2]/.* [al]*/x[!2]/c [al]*/x[!2]/x[!2]
+...     {lib,apps}/apps/* {lib,apps}/apps/** {lib,apps}/apps/x?
+...     {lib,apps}/apps/lib* {lib,apps}/apps/[al]* {lib,apps}/apps/.*
+...     {lib,apps}/apps/x[!2] {lib,apps}/*/apps {lib,apps}/*/lib*
+...     {lib,apps}/*/{lib,apps} {lib,apps}/**/apps {lib,apps}/**/lib*
+...     {lib,apps}/**/{lib,apps} {lib,apps}/a/x? {lib,apps}/a/lib*
+...     {lib,apps}/a/[al]* {lib,apps}/a/x[!2] {lib,apps}/x?/apps
+...     {lib,apps}/x?/a {lib,apps}/x?/x? {lib,apps}/x?/lib* {lib,apps}/x?/[al]*
+...     {lib,apps}/x?/{lib,apps} {lib,apps}/x?/.* {lib,apps}/x?/c
+...     {lib,apps}/x?/x[!2] {lib,apps}/lib*/apps {lib,apps}/lib*/*
+...     {lib,apps}/lib*/** {lib,apps}/lib*/a {lib,apps}/lib*/x?
+...     {lib,apps}/lib*/lib* {lib,apps}/lib*/[al]* {lib,apps}/lib*/{lib,apps}
+...     {lib,apps}/lib*/.* {lib,apps}/lib*/c {lib,apps}/lib*/x[!2]
+...     {lib,apps}/[al]*/apps {lib,apps}/[al]*/a {lib,apps}/[al]*/x?
+...     {lib,apps}/[al]*/lib* {lib,apps}/[al]*/[al]*
+...     {lib,apps}/[al]*/{lib,apps} {lib,apps}/[al]*/.* {lib,apps}/[al]*/x[!2]
+...     {lib,apps}/{lib,apps}/* {lib,apps}/{lib,apps}/**
+...     {lib,apps}/{lib,apps}/x? {lib,apps}/{lib,apps}/lib*
+...     {lib,apps}/{lib,apps}/[al]* {lib,apps}/{lib,apps}/.*
+...     {lib,apps}/{lib,apps}/x[!2] {lib,apps}/.*/apps {lib,apps}/.*/lib*
+...     {lib,apps}/.*/{lib,apps} {lib,apps}/.*/c {lib,apps}/c/* {lib,apps}/c/**
+...     {lib,apps}/c/x? {lib,apps}/c/lib* {lib,apps}/c/[al]* {lib,apps}/c/.*
+...     {lib,apps}/c/x[!2] {lib,apps}/x[!2]/apps {lib,apps}/x[!2]/a
+...     {lib,apps}/x[!2]/x? {lib,apps}/x[!2]/lib* {lib,apps}/x[!2]/[al]*
+...     {lib,apps}/x[!2]/{lib,apps} {lib,apps}/x[!2]/.* {lib,apps}/x[!2]/c
+...     {lib,apps}/x[!2]/x[!2] .*/apps/apps .*/apps/lib* .*/apps/{lib,apps}
+...     .*/apps/c .*/*/lib* .*/*/c .*/a/apps .*/a/* .*/a/** .*/a/a .*/a/x?
+...     .*/a/lib* .*/a/[al]* .*/a/{lib,apps} .*/a/.* .*/a/c .*/a/x[!2]
+...     .*/x?/apps .*/x?/* .*/x?/** .*/x?/a .*/x?/x? .*/x?/lib* .*/x?/[al]*
+...     .*/x?/{lib,apps} .*/x?/.* .*/x?/c .*/x?/x[!2] .*/lib*/apps .*/lib*/a
+...     .*/lib*/x? .*/lib*/lib* .*/lib*/[al]* .*/lib*/{lib,apps} .*/lib*/.*
+...     .*/lib*/c .*/lib*/x[!2] .*/[al]*/apps .*/[al]*/lib* .*/[al]*/{lib,apps}
+...     .*/[al]*/c .*/{lib,apps}/apps .*/{lib,apps}/lib*
+...     .*/{lib,apps}/{lib,apps} .*/{lib,apps}/c .*/.*/apps .*/.*/a .*/.*/x?
+...     .*/.*/lib* .*/.*/[al]* .*/.*/{lib,apps} .*/.*/.* .*/.*/c .*/.*/x[!2]
+...     .*/c/apps .*/c/* .*/c/** .*/c/a .*/c/x? .*/c/lib* .*/c/[al]*
+...     .*/c/{lib,apps} .*/c/.* .*/c/c .*/c/x[!2] .*/x[!2]/apps .*/x[!2]/*
+...     .*/x[!2]/** .*/x[!2]/a .*/x[!2]/x? .*/x[!2]/lib* .*/x[!2]/[al]*
+...     .*/x[!2]/{lib,apps} .*/x[!2]/.* .*/x[!2]/c .*/x[!2]/x[!2] c/apps/*
+...     c/apps/** c/apps/x? c/apps/lib* c/apps/[al]* c/apps/.* c/apps/x[!2]
+...     c/*/apps c/*/* c/*/** c/*/a c/*/x? c/*/lib* c/*/[al]* c/*/{lib,apps}
+...     c/*/.* c/*/c c/*/x[!2] c/**/apps c/**/* c/**/** c/**/a c/**/x?
+...     c/**/lib* c/**/[al]* c/**/{lib,apps} c/**/.* c/**/c c/**/x[!2] c/a/*
+...     c/a/** c/a/x? c/a/lib* c/a/[al]* c/a/.* c/a/x[!2] c/x?/apps c/x?/*
+...     c/x?/** c/x?/a c/x?/x? c/x?/lib* c/x?/[al]* c/x?/{lib,apps} c/x?/.*
+...     c/x?/c c/x?/x[!2] c/lib*/apps c/lib*/* c/lib*/** c/lib*/a c/lib*/x?
+...     c/lib*/lib* c/lib*/[al]* c/lib*/{lib,apps} c/lib*/.* c/lib*/c
+...     c/lib*/x[!2] c/[al]*/apps c/[al]*/* c/[al]*/** c/[al]*/a c/[al]*/x?
+...     c/[al]*/lib* c/[al]*/[al]* c/[al]*/{lib,apps} c/[al]*/.* c/[al]*/c
+...     c/[al]*/x[!2] c/{lib,apps}/* c/{lib,apps}/** c/{lib,apps}/x?
+...     c/{lib,apps}/lib* c/{lib,apps}/[al]* c/{lib,apps}/.* c/{lib,apps}/x[!2]
+...     c/.*/apps c/.*/* c/.*/** c/.*/a c/.*/x? c/.*/lib* c/.*/[al]*
+...     c/.*/{lib,apps} c/.*/.* c/.*/c c/.*/x[!2] c/c/* c/c/** c/c/x? c/c/lib*
+...     c/c/[al]* c/c/.* c/c/x[!2] c/x[!2]/apps c/x[!2]/* c/x[!2]/** c/x[!2]/a
+...     c/x[!2]/x? c/x[!2]/lib* c/x[!2]/[al]* c/x[!2]/{lib,apps} c/x[!2]/.*
+...     c/x[!2]/c c/x[!2]/x[!2] x[!2]/apps/apps x[!2]/apps/* x[!2]/apps/**
+...     x[!2]/apps/a x[!2]/apps/x? x[!2]/apps/lib* x[!2]/apps/[al]*
+...     x[!2]/apps/{lib,apps} x[!2]/apps/.* x[!2]/apps/c x[!2]/apps/x[!2]
+...     x[!2]/*/apps x[!2]/*/* x[!2]/*/** x[!2]/*/a x[!2]/*/x? x[!2]/*/lib*
+...     x[!2]/*/[al]* x[!2]/*/{lib,apps} x[!2]/*/.* x[!2]/*/c x[!2]/*/x[!2]
+...     x[!2]/**/apps x[!2]/**/* x[!2]/**/** x[!2]/**/a x[!2]/**/x?
+...     x[!2]/**/lib* x[!2]/**/[al]* x[!2]/**/{lib,apps} x[!2]/**/.* x[!2]/**/c
+...     x[!2]/**/x[!2] x[!2]/a/apps x[!2]/a/* x[!2]/a/** x[!2]/a/a x[!2]/a/x?
+...     x[!2]/a/lib* x[!2]/a/[al]* x[!2]/a/{lib,apps} x[!2]/a/.* x[!2]/a/c
+...     x[!2]/a/x[!2] x[!2]/x?/apps x[!2]/x?/* x[!2]/x?/** x[!2]/x?/a
+...     x[!2]/x?/x? x[!2]/x?/lib* x[!2]/x?/[al]* x[!2]/x?/{lib,apps}
+...     x[!2]/x?/.* x[!2]/x?/c x[!2]/x?/x[!2] x[!2]/lib*/apps x[!2]/lib*/*
+...     x[!2]/lib*/** x[!2]/lib*/a x[!2]/lib*/x? x[!2]/lib*/lib*
+...     x[!2]/lib*/[al]* x[!2]/lib*/{lib,apps} x[!2]/lib*/.* x[!2]/lib*/c
+...     x[!2]/lib*/x[!2] x[!2]/[al]*/apps x[!2]/[al]*/* x[!2]/[al]*/**
+...     x[!2]/[al]*/a x[!2]/[al]*/x? x[!2]/[al]*/lib* x[!2]/[al]*/[al]*
+...     x[!2]/[al]*/{lib,apps} x[!2]/[al]*/.* x[!2]/[al]*/c x[!2]/[al]*/x[!2]
+...     x[!2]/{lib,apps}/apps x[!2]/{lib,apps}/* x[!2]/{lib,apps}/**
+...     x[!2]/{lib,apps}/a x[!2]/{lib,apps}/x? x[!2]/{lib,apps}/lib*
+...     x[!2]/{lib,apps}/[al]* x[!2]/{lib,apps}/{lib,apps} x[!2]/{lib,apps}/.*
+...     x[!2]/{lib,apps}/c x[!2]/{lib,apps}/x[!2] x[!2]/.*/apps x[!2]/.*/*
+...     x[!2]/.*/** x[!2]/.*/a x[!2]/.*/x? x[!2]/.*/lib* x[!2]/.*/[al]*
+...     x[!2]/.*/{lib,apps} x[!2]/.*/.* x[!2]/.*/c x[!2]/.*/x[!2] x[!2]/c/apps
+...     x[!2]/c/* x[!2]/c/** x[!2]/c/a x[!2]/c/x? x[!2]/c/lib* x[!2]/c/[al]*
+...     x[!2]/c/{lib,apps} x[!2]/c/.* x[!2]/c/c x[!2]/c/x[!2] x[!2]/x[!2]/apps
+...     x[!2]/x[!2]/* x[!2]/x[!2]/** x[!2]/x[!2]/a x[!2]/x[!2]/x?
+...     x[!2]/x[!2]/lib* x[!2]/x[!2]/[al]* x[!2]/x[!2]/{lib,apps}
+...     x[!2]/x[!2]/.* x[!2]/x[!2]/c x[!2]/x[!2]/x[!2]''',
+...     '''/lib /libs''':
+...     '''lib* */lib* **/lib* .*/lib* */**/lib* **/*/lib* **/**/lib*
+...     **/.*/lib* .*/**/lib*''',
+...     '''/apps /lib /libs''':
+...     '''[al]* .*/[al]* **/.*/[al]*''',
+...     '''/ /.github''':
+...     '''.*''',
+...     '''/apps /apps/.b /apps/a /apps/x1''':
+...     '''apps/* apps/**''',
+...     '''/apps/x1''':
+...     '''apps/x? apps/x[!2] */x? */x[!2] **/x? **/x[!2] [al]*/x? [al]*/x[!2]
+...     {lib,apps}/x? {lib,apps}/x[!2] apps/*/x? apps/*/x[!2] apps/**/x?
+...     apps/**/x[!2] apps/.*/x? apps/.*/x[!2] */apps/x? */apps/x[!2] */*/x?
+...     */*/x[!2] */**/x? */**/x[!2] */[al]*/x? */[al]*/x[!2] */{lib,apps}/x?
+...     */{lib,apps}/x[!2] **/apps/x? **/apps/x[!2] **/*/x? **/*/x[!2] **/**/x?
+...     **/**/x[!2] **/[al]*/x? **/[al]*/x[!2] **/{lib,apps}/x?
+...     **/{lib,apps}/x[!2] [al]*/**/x? [al]*/**/x[!2] {lib,apps}/*/x?
+...     {lib,apps}/*/x[!2] {lib,apps}/**/x? {lib,apps}/**/x[!2]
+...     {lib,apps}/.*/x? {lib,apps}/.*/x[!2] .*/apps/x? .*/apps/x[!2] .*/*/x?
+...     .*/*/x[!2] .*/**/x? .*/**/x[!2] .*/[al]*/x? .*/[al]*/x[!2]
+...     .*/{lib,apps}/x? .*/{lib,apps}/x[!2]''',
+...     '''/apps/a''':
+...     '''apps/[al]* */a **/a [al]*/a [al]*/[al]* {lib,apps}/[al]* apps/*/a
+...     apps/*/[al]* apps/**/a apps/**/[al]* apps/a/.* apps/.*/a apps/.*/[al]*
+...     */apps/a */apps/[al]* */*/a */**/a */[al]*/a */[al]*/[al]*
+...     */{lib,apps}/a */{lib,apps}/[al]* **/apps/a **/apps/[al]* **/*/a
+...     **/**/a **/[al]*/a **/[al]*/[al]* **/{lib,apps}/a **/{lib,apps}/[al]*
+...     [al]*/**/a [al]*/**/[al]* {lib,apps}/*/a {lib,apps}/*/[al]*
+...     {lib,apps}/**/a {lib,apps}/**/[al]* {lib,apps}/a/.* {lib,apps}/.*/a
+...     {lib,apps}/.*/[al]* .*/apps/a .*/apps/[al]* .*/*/a .*/**/a .*/[al]*/a
+...     .*/[al]*/[al]* .*/{lib,apps}/a .*/{lib,apps}/[al]*''',
+...     '''/apps /apps/.b''':
+...     '''apps/.* apps/**/.*''',
+...     '''/apps /x/apps''':
+...     '''*/apps **/apps */**/apps **/*/apps **/**/apps .*/**/apps''',
+...     '''/.github /.github/w /apps /apps/.b /apps/a /apps/x1 /lib /libs
+...     /libs/z /x /x/apps''':
+...     '''*/* */**''',
+...     '''/apps /apps/a /lib /libs /x/apps''':
+...     '''*/[al]* **/[al]* */**/[al]* **/*/[al]* **/**/[al]* .*/**/[al]*''',
+...     '''/apps /lib /x/apps''':
+...     '''*/{lib,apps} **/{lib,apps} */**/{lib,apps} **/*/{lib,apps}
+...     **/**/{lib,apps} .*/**/{lib,apps}''',
+...     '''/.github /apps/.b''':
+...     '''*/.* */**/.* **/*/.* .*/**/.*''',
+...     '''/ /.github /.github/w /apps /apps/.b /apps/a /apps/a/c /apps/x1
+...     /apps/x1/y /lib /libs /libs/z /x /x/apps /x/apps/q''':
+...     '''**/* **/** **/**/* **/**/**''',
+...     '''/ /.github /apps/.b''':
+...     '''**/.* **/**/.*''',
+...     '''/apps/a/c''':
+...     '''**/c apps/*/c apps/**/c apps/[al]*/* apps/[al]*/** apps/[al]*/c
+...     */*/c */**/c */a/* */a/** */a/c */[al]*/c **/*/c **/**/c **/a/* **/a/**
+...     **/a/c **/[al]*/c [al]*/*/c [al]*/**/c [al]*/a/* [al]*/a/** [al]*/a/c
+...     [al]*/[al]*/* [al]*/[al]*/** [al]*/[al]*/c {lib,apps}/*/c
+...     {lib,apps}/**/c {lib,apps}/[al]*/* {lib,apps}/[al]*/**
+...     {lib,apps}/[al]*/c .*/**/c''',
+...     '''/libs/z''':
+...     '''lib*/* lib*/** */lib*/* */lib*/** **/lib*/* **/lib*/** lib*/**/*
+...     lib*/**/** .*/lib*/* .*/lib*/**''',
+...     '''/apps/.b /apps/a /apps/x1 /libs/z''':
+...     '''[al]*/* [al]*/** .*/[al]*/* .*/[al]*/**''',
+...     '''/apps/.b''':
+...     '''[al]*/.* apps/*/.* apps/.*/.* */apps/.* */*/.* */[al]*/.*
+...     */{lib,apps}/.* **/apps/.* **/[al]*/.* **/{lib,apps}/.* [al]*/**/.*
+...     {lib,apps}/*/.* {lib,apps}/.*/.* .*/apps/.* .*/*/.* .*/[al]*/.*
+...     .*/{lib,apps}/.*''',
+...     '''/apps /apps/.b /apps/a /apps/x1 /lib''':
+...     '''{lib,apps}/* {lib,apps}/**''',
+...     '''/apps /apps/.b /lib''':
+...     '''{lib,apps}/.* {lib,apps}/**/.*''',
+...     '''/apps''':
+...     '''.*/apps **/.*/apps''',
+...     '''/.github /.github/w /apps /lib /libs /x''':
+...     '''.*/* .*/** **/.*/* **/.*/**''',
+...     '''/apps /lib''':
+...     '''.*/{lib,apps} **/.*/{lib,apps}''',
+...     '''/.github''':
+...     '''.*/.* **/.*/.*''',
+...     '''/apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y''':
+...     '''apps/*/* apps/*/** {lib,apps}/*/* {lib,apps}/*/**''',
+...     '''/apps /apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y''':
+...     '''apps/**/* apps/**/**''',
+...     '''/apps/a /apps/a/c''':
+...     '''apps/a/* apps/a/** {lib,apps}/a/* {lib,apps}/a/**''',
+...     '''/apps/x1/y''':
+...     '''apps/x?/* apps/x?/** apps/x[!2]/* apps/x[!2]/** */x?/* */x?/**
+...     */x[!2]/* */x[!2]/** **/x?/* **/x?/** **/x[!2]/* **/x[!2]/** [al]*/x?/*
+...     [al]*/x?/** [al]*/x[!2]/* [al]*/x[!2]/** {lib,apps}/x?/*
+...     {lib,apps}/x?/** {lib,apps}/x[!2]/* {lib,apps}/x[!2]/**''',
+...     '''/apps/.b /apps/a /apps/x1''':
+...     '''apps/.*/* apps/.*/** {lib,apps}/.*/* {lib,apps}/.*/** .*/apps/*
+...     .*/apps/** .*/{lib,apps}/* .*/{lib,apps}/**''',
+...     '''/apps/.b /apps/a /apps/x1 /x/apps/q''':
+...     '''*/apps/* */apps/** */{lib,apps}/* */{lib,apps}/** **/apps/*
+...     **/apps/** **/{lib,apps}/* **/{lib,apps}/**''',
+...     '''/x/apps''':
+...     '''*/*/apps */*/{lib,apps} .*/*/apps .*/*/{lib,apps}''',
+...     '''/.github/w /apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y /libs/z
+...     /x/apps /x/apps/q''':
+...     '''*/*/* */*/**''',
+...     '''/apps/a /x/apps''':
+...     '''*/*/[al]* .*/*/[al]*''',
+...     '''/.github /.github/w /apps /apps/.b /apps/a /apps/a/c /apps/x1
+...     /apps/x1/y /lib /libs /libs/z /x /x/apps /x/apps/q''':
+...     '''*/**/* */**/** **/*/* **/*/** .*/**/* .*/**/**''',
+...     '''/apps/.b /apps/a /apps/a/c /apps/x1 /libs/z /x/apps/q''':
+...     '''*/[al]*/* */[al]*/** **/[al]*/* **/[al]*/**''',
+...     '''/.github/w''':
+...     '''*/.*/* */.*/** .*/.*/* .*/.*/**''',
+...     '''/apps/a/c /apps/x1/y''':
+...     '''[al]*/*/* [al]*/*/**''',
+...     '''/apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y /libs/z''':
+...     '''[al]*/**/* [al]*/**/**''',
+...     '''/apps /apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y /lib''':
+...     '''{lib,apps}/**/* {lib,apps}/**/**''',
+...     '''/.github/w /apps/.b /apps/a /apps/x1 /libs/z /x/apps''':
+...     '''.*/*/* .*/*/**''',
+... }
+>>> for matched, patterns in expected.items():
+...     for pattern in patterns.split():
+...         got = [p for p in paths if directory_matches(pattern, p)]
+...         if sorted(got) != sorted(matched.split()):
+...             print(f"{pattern}: {got} != {matched.split()}")
+>>> sum(len(patterns.split()) for patterns in expected.values())
+1379
 """,
     _SAFE_DUMP: r"""
 >>> stderr = sys.stderr

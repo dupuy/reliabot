@@ -44,11 +44,12 @@ from __future__ import annotations
 import _thread
 import argparse
 import contextlib
+import copy
 import os
 
 # init_regex_engine() may re-bind to re2
 # noinspection unused-imports
-import re  # noqa: TC003
+import re
 import signal
 import subprocess
 import sys
@@ -243,6 +244,15 @@ DEFAULT_INTERVAL = "monthly"
 DEFAULT_DAYS = 7
 
 DEPENDABOT_CONFIG = b"dependabot.yml"
+
+# Explains a new `directories` entry to the people who maintain the file.
+DIRECTORIES_COMMENT = """\
+All directories in one entry get the same options and open PR limits
+(the open PR limit is per-directory, or group if they are grouped).
+To give them different options, split them into copies of this entry
+(a directory must not be matched by multiple entries).
+Combining generated PRs is managed with `groups:` configuration.
+"""
 
 DOCTEST_OPT = "--self-test"  # Command line option for running doctests.
 DOCTEST_OPTION_FLAGS = 0  # Modified by init_regex_engine() on re.error.
@@ -517,12 +527,11 @@ def bundle_rule(
 
 # Parent directories that cover subdirectories; see MULTI-PACKAGE.md.
 # TODO: read the parent's manifest to confirm that it configures a workspace:
-# "workspaces" in package.json, [workspace] in Cargo.toml, apps_path in
-# mix.exs, workspace: in pubspec.yaml, [tool.uv.workspace] in pyproject.toml.
-# TODO: warn about `npm-shrinkwrap.json`, which Dependabot doesn't support, so
-# it is neither a root nor an own file for `npm` (it still matches ECOS["npm"]).
+#   "workspaces" in package.json, [workspace] in Cargo.toml, apps_path in
+#   mix.exs, workspace: in pubspec.yaml, [tool.uv.workspace] in pyproject.toml.
+# TODO: warn about `npm-shrinkwrap.json`, which Dependabot doesn't support
 BUNDLE_RULES = (
-    # Subdirectories with just `*.gemspec` files (nested path gems) are covered.
+    # Only nested path gems with just `*.gemspec` files are covered.
     bundle_rule(
         "bundler",
         [{"gemfile", "gemfile.lock"}, {"gems.rb", "gems.locked"}],
@@ -884,7 +893,9 @@ def _run(optargv: list[str] | None) -> int:
 
         ecosystems = find_ecosystems(repo_dir, exclude.matcher("ignore"))
 
-        if update_dependabot_config(conf, ecosystems, exclude.matcher("keep")):
+        keep = exclude.matcher("keep")
+        indent = config_emitter(YAML(pure=PURE), settings)["sequence"]
+        if update_dependabot_config(conf, ecosystems, keep, indent):
             modified = True
             action = "write"
             dedup_warn(f"{update_status} '{d_name}'...")
@@ -1534,10 +1545,8 @@ def find_ecosystems(
     if not any_files:
         msg = f"'{fsdecode(path)}' has no files tracked by Git."
         raise RuntimeError(msg)
-    # TODO: what should happen if ecosystems=A,B,C and A>B and B>C ?
-    # (at a minimum, it should not depend on ordering in file)
-    # Checking `winner` presence in a copy of the names set prevents that.
-    # Validating SUPPRESSES at initialization handles the case of cycles.
+    # Checking `winner` presence in a copy of the names set keeps results from
+    # being ordering-dependent, init-time SUPPRESSES check prevents cycles.
     for names in ecosystems.values():
         all_names = names.copy()
         for winner, loser in SUPPRESSES.items():
@@ -1550,7 +1559,10 @@ def find_ecosystems(
 # FIXME: Too many local variables (17/15)
 # pylint: disable=too-many-locals
 def update_dependabot_config(
-    config: dict, ecosystems: dict[str, Any], kept: Callable[[str], bool]
+    config: dict,
+    ecosystems: dict[str, Any],
+    kept: Callable[[str], bool],
+    indent: int = 4,
 ) -> bool:
     """Update Dependabot configuration with discovered ecosystems.
 
@@ -1560,6 +1572,7 @@ def update_dependabot_config(
     :param config: YAML object, with parsed YAML, comments, etc. for updating.
     :param ecosystems: Mapping of paths to package ecosystem names.
     :param kept: Matching function that returns whether path is kept.
+    :param indent: column of the keys in an update entry, for comments.
     :returns: True if this function makes changes to the configuration.
     :raises ValueError: if configuration is invalid or is an unknown version.
 
@@ -1615,7 +1628,7 @@ def update_dependabot_config(
     """
     if config == {}:
         config["version"] = 2
-        config["updates"] = create_dependabot_config(ecosystems)
+        config["updates"] = create_dependabot_config(ecosystems, indent)
         empty = len(config["updates"]) == 0
         if empty:
             dedup_warn("Not creating Dependabot config that would be empty.")
@@ -1625,32 +1638,360 @@ def update_dependabot_config(
     confs = config["updates"]
 
     try:
-        changed = False
-        for directory, ecosystem_list in sorted(ecosystems.items()):
-            for ecosystem in ecosystem_list:
-                if not find_conf(confs, directory, ecosystem):
-                    add_conf(config, directory, ecosystem)
-                    changed = True
-        obsolete = []
-        for conf in confs:
-            pkg_dir = conf["directory"]
-            if kept(pkg_dir):
-                continue
-            pkg_eco = conf["package-ecosystem"]
-            if pkg_dir not in ecosystems or pkg_eco not in ecosystems[pkg_dir]:
-                obsolete.append(conf)
-        # Separate removal loop necessary to avoid modifying live iterator.
-        for conf in obsolete:
-            subdir = conf["directory"]
-            eco = conf["package-ecosystem"]
-            confs.remove(conf)
-            dedup_warn(f"Removed obsolete '{eco}' entry in '{subdir}'")
-            changed = True
-
+        added = add_missing_confs(config, ecosystems, indent)
+        removed = remove_obsolete_confs(confs, ecosystems, kept)
     except (KeyError, TypeError) as config_err:
         msg = "Invalid Dependabot configuration"
         raise ValueError(msg) from config_err
+    return added or removed
+
+
+def add_missing_confs(
+    config: dict, ecosystems: dict[str, Any], indent: int = 4
+) -> bool:
+    """Add configuration for ecosystem directories that no entry covers.
+
+    If an ecosystem has exactly one entry and it uses `directories`, new
+    directories join that list. A new ecosystem found in several directories
+    gets one `directories` entry. Otherwise each directory gets its own entry.
+
+    :param config: parsed Dependabot configuration.
+    :param ecosystems: Mapping of paths to package ecosystem names.
+    :param indent: column of the keys in an update entry, for comments.
+    :returns: True if this function makes changes to the configuration.
+    """
+    confs = config["updates"]
+    missing = [
+        (directory, eco)
+        for directory, names in sorted(ecosystems.items())
+        for eco in sorted(names)
+        if not find_conf(confs, directory, eco)
+    ]
+    existing: dict[str, list] = defaultdict(list)
+    for conf in confs:
+        existing[conf["package-ecosystem"]].append(conf)
+    new_dirs: dict[str, list[str]] = defaultdict(list)
+    for directory, eco in missing:
+        new_dirs[eco].append(directory)
+
+    for directory, eco in missing:
+        same = existing.get(eco, [])
+        if len(same) == 1 and "directories" in same[0]:
+            dirs = same[0]["directories"]
+            set_items(dirs, [*dirs, directory])
+            dedup_warn(f"Added '{directory}' to '{eco}' directories")
+        elif not same and len(new_dirs[eco]) > 1:
+            if directory == new_dirs[eco][0]:
+                add_directories_conf(config, new_dirs[eco], eco, indent)
+        else:
+            add_conf(config, directory, eco)
+    return bool(missing)
+
+
+def remove_obsolete_confs(
+    confs: list, ecosystems: dict[str, Any], kept: Callable[[str], bool]
+) -> bool:
+    """Remove directories and entries that no longer match any ecosystem.
+
+    A `directories` item stays if it is kept, or if it (or its glob) matches
+    a directory with that ecosystem. An entry goes when no directory is left.
+
+    :param confs: list of Dependabot update configurations.
+    :param ecosystems: Mapping of paths to package ecosystem names.
+    :param kept: Matching function that returns whether path is kept.
+    :returns: True if this function makes changes to the configuration.
+    """
+    changed = False
+    obsolete = []
+    for conf in confs:
+        eco = conf["package-ecosystem"]
+        if "directories" not in conf:
+            path = conf["directory"]
+            if not (kept(path) or eco in ecosystems.get(path, ())):
+                obsolete.append((conf, [path]))
+            continue
+        dirs = conf["directories"]
+        found = [path for path, names in ecosystems.items() if eco in names]
+        stale = [
+            spec
+            for spec in dirs
+            if not kept(spec)
+            and not any(directory_matches(spec, path) for path in found)
+        ]
+        if len(stale) == len(dirs):
+            obsolete.append((conf, stale))
+        elif stale:
+            set_items(dirs, [spec for spec in dirs if spec not in stale])
+            for spec in stale:
+                dedup_warn(f"Removed obsolete '{spec}' from '{eco}' entry")
+            changed = True
+    # Separate removal loop necessary to avoid modifying live iterator.
+    for conf, paths in obsolete:
+        confs.remove(conf)
+        names = "', '".join(paths)
+        eco = conf["package-ecosystem"]
+        dedup_warn(f"Removed obsolete '{eco}' entry in '{names}'")
+        changed = True
     return changed
+
+
+def is_glob(spec: str) -> bool:
+    """Check whether Dependabot expands an item of `directories` as a glob.
+
+    :param spec: directory name or glob from the configuration.
+    :returns: True if `spec` has `*`, `?`, or paired `[..]` brackets.
+    """
+    return "*" in spec or "?" in spec or ("[" in spec and "]" in spec)
+
+
+def warn_glob_braces(specs: Iterable[str]) -> None:
+    r"""Warn about globs that rely on undocumented brace expansion.
+
+    Dependabot only expands braces in globs, and may stop doing so. Reliabot
+    may then drop support too.
+
+    :param specs: items of a `directories` list.
+
+    >>> stderr = sys.stderr
+    >>> sys.stderr = sys.stdout
+    >>> warn_glob_braces(["/a/{b,c}/*"])
+    'directories' glob '/a/{b,c}/*' has a '{b,c}' brace expansion
+     use separate items instead
+    >>> warn_glob_braces(["/a/{backup}/*"])
+    'directories' glob '/a/{backup}/*' has unescaped {} braces
+     backslash-escape them or avoid glob
+    >>> warn_glob_braces(["/a/{b,c}", r"/a/\{b\}/*", "/a/*"])
+    >>> sys.stderr = stderr
+    """
+    for spec in specs:
+        if is_glob(spec) and re.search(r"(^|[^\\])[{}]", spec):
+            if match := re.search(r"\{[\w/.-]+,[\w/.,-]+\}", spec):
+                braces = f"a '{match.group(0)}' brace expansion"
+                remedy = "use separate items instead"
+            else:
+                braces = "unescaped {} braces"
+                remedy = "backslash-escape them or avoid glob"
+            msg = f"'directories' glob '{spec}' has {braces}\n {remedy}"
+            dedup_warn(f"{msg}", msg)
+
+
+def directory_matches(spec: str, path: str) -> bool:
+    r"""Check whether an item of `directories` covers a directory.
+
+    This follows dependabot-core, which treats items containing `*`, `?` or
+    `[...]` as globs for Ruby's `Dir.glob` with `File::FNM_DOTMATCH`.
+
+    The translation to a regular expression is done here because Reliabot uses
+    RE2 when available. `wcmatch` generates lookaheads, and `glob.translate`
+    (Python 3.13+) ends patterns with `\Z` before Python 3.14; RE2 rejects
+    both. Neither follows all of the `Dir.glob` rules either.
+
+    :param spec: directory name or glob from the configuration.
+    :param path: directory found in the repository, starting with `/`.
+    :returns: True if `spec` covers `path`.
+
+    >>> directory_matches("apps/a/", "/apps/a")
+    True
+    >>> directory_matches("/[z-a]", "/b")
+    False
+    >>> paths = ["/", "/apps", "/apps/a", "/apps/.b", "/apps/a/c", "/lib"]
+    >>> for spec in ("/apps/*", "/apps/**", "/apps/**/*", "**/apps/*", "*"):
+    ...     print(spec, [p for p in paths if directory_matches(spec, p)])
+    /apps/* ['/apps', '/apps/a', '/apps/.b']
+    /apps/** ['/apps', '/apps/a', '/apps/.b']
+    /apps/**/* ['/apps', '/apps/a', '/apps/.b', '/apps/a/c']
+    **/apps/* ['/apps/a', '/apps/.b']
+    * ['/', '/apps', '/lib']
+    """
+    # TODO: re-evaluate using bespoke match code after 3.13 support ends
+    spec = spec.strip("/")
+    path = path.strip("/")
+    # Dependabot won't expand braces unless other glob characters are present
+    if not is_glob(spec):
+        return spec == path
+    parts = path.split("/") if path else []
+    try:
+        return any(
+            segments_match(glob.split("/"), parts)
+            for glob in expand_braces(spec)
+        )
+    except re.error:  # e.g. a reversed range like [z-a]
+        return False
+
+
+def expand_braces(glob: str) -> list[str]:
+    """Expand `{a,b}` alternatives, as `Dir.glob` does before matching.
+
+    :param glob: glob pattern.
+    :returns: the patterns without braces.
+
+    >>> expand_braces("{a,b/c}/{d,e}")
+    ['a/d', 'a/e', 'b/c/d', 'b/c/e']
+    """
+    if not (braces := re.search(r"[{]([^{}]*)[}]", glob)):
+        return [glob]
+    head, tail = glob[: braces.start()], glob[braces.end() :]
+    return [
+        expanded
+        for choice in braces.group(1).split(",")
+        for expanded in expand_braces(head + choice + tail)
+    ]
+
+
+def segments_match(
+    globs: list[str], parts: list[str], *, literal: bool = True
+) -> bool:
+    """Match glob path segments against directory path segments.
+
+    :param globs: `/`-separated segments of a pattern without braces.
+    :param parts: `/`-separated segments of a directory path.
+    :param literal: whether all earlier segments of the pattern were literal.
+    :returns: True if they match.
+    """
+    if not globs:
+        return not parts
+    glob, rest = globs[0], globs[1:]
+    if glob == "**" and rest:  # Zero or more directories.
+        # With no directory consumed, only a wildcard can still match ".".
+        zero = literal and any(char in rest[0] for char in "*?[")
+        return segments_match(rest, parts, literal=zero) or (
+            bool(parts) and segments_match(globs, parts[1:], literal=False)
+        )
+    magic = any(char in glob for char in "*?[")
+    regex = re.compile(segment_regex(glob))
+    # After a literal prefix, a wildcard also matches "." (the parent itself).
+    if (
+        magic
+        and literal
+        and regex.fullmatch(".")
+        and segments_match(rest, parts, literal=False)
+    ):
+        return True
+    return (
+        bool(parts)
+        and regex.fullmatch(parts[0]) is not None
+        and segments_match(rest, parts[1:], literal=literal and not magic)
+    )
+
+
+def segment_regex(glob: str) -> str:
+    """Translate one path segment of a glob into a regular expression.
+
+    :param glob: pattern for a single file name.
+    :returns: an equivalent regular expression.
+    """
+    parts = []
+    for match in re.finditer(r"[*]+|[?]|\[[^]]+\]|.", glob):
+        piece = match.group()
+        if piece.startswith("*"):
+            parts.append(".*")
+        elif piece == "?":
+            parts.append(".")
+        elif len(piece) > 1 and piece.startswith("["):
+            body = piece[1:-1].replace("\\", "\\\\")
+            if body.startswith("!"):
+                body = "^" + body[1:]
+            parts.append(f"[{body}]")
+        else:
+            parts.append(re.escape(piece))
+    return "".join(parts)
+
+
+def set_items(seq: list, items: list[str]) -> None:
+    """Replace the items of a YAML list, keeping comments where they belong.
+
+    ruamel.yaml stores the comment lines and blank lines that follow an item
+    with that item. Inline comments stay with their item, comment lines stay in
+    place, and whatever follows the list stays after its new last item.
+
+    :param seq: list to change in place.
+    :param items: new items, in order.
+    """
+    if not isinstance(seq, CommentedSeq) or not seq.ca.items:
+        seq[:] = items
+        return
+
+    old = list(seq)
+    tokens = {index: entry[0] for index, entry in seq.ca.items.items()}
+    inline: dict[str, str] = {}
+    below: dict[str, str] = {}
+    for index, token in tokens.items():
+        if token is None:
+            continue
+        first, newline, rest = token.value.partition("\n")
+        if first:
+            inline[old[index]] = first
+        below[old[index]] = rest if newline else ""
+    tail = below.pop(old[-1], "")
+    # Comment lines after a removed item move up to the previous survivor.
+    survivor = None
+    orphans = ""
+    for item in old:
+        if item in items:
+            survivor = item
+        else:
+            lines = below.pop(item, "")
+            if lines.strip():
+                if survivor is None:
+                    orphans += lines
+                else:
+                    below[survivor] += lines
+    below[items[-1]] = below.get(items[-1], "") + tail
+
+    seq[:] = items
+    seq.ca.items.clear()
+    template = next((token for token in tokens.values() if token), None)
+    if orphans and template:  # They preceded what is now the first item.
+        if seq.ca.comment and seq.ca.comment[1]:
+            last = seq.ca.comment[1][-1]
+            last.value += orphans
+        else:
+            token = copy.deepcopy(template)
+            token.value = orphans.lstrip(" ")
+            token.start_mark.column = len(orphans) - len(token.value)
+            seq.ca.comment = [None, [token]]
+    for index, item in enumerate(items):
+        first = inline.get(item, "")
+        rest = below.get(item, "")
+        if template is None or not (first or rest):
+            continue
+        # Copy the item's own token, which records its inline comment column.
+        token = copy.deepcopy(
+            tokens.get(old.index(item) if item in old else -1) or template
+        )
+        token.value = f"{first}\n{rest}"
+        seq.ca.items[index] = [token, None, None, None]
+
+
+def check_directories(conf: CommentedMap | dict) -> str | None:
+    """Check that an update has a valid `directory` or `directories`.
+
+    :param conf: one entry of the Dependabot `updates` list.
+    :returns: the end of an error message, or None if the entry is valid.
+    :raises KeyError: if the entry has neither key.
+
+    >>> check_directories({"directory": "/"})
+    >>> check_directories({"directories": ["/a", "/b"]})
+    >>> check_directories({"directories": "/a"})
+    ": update 'directories' isn't a list of strings"
+    >>> check_directories({"directory": "/", "directories": ["/a"]})
+    ": update has both 'directory' and 'directories'"
+    """
+    if "directories" not in conf:
+        if not isinstance(conf["directory"], str):
+            return ": update 'directory' isn't a string"
+        return None
+    if "directory" in conf:
+        return ": update has both 'directory' and 'directories'"
+    dirs = conf["directories"]
+    if not (
+        isinstance(dirs, (CommentedSeq, list))
+        and dirs
+        and all(isinstance(item, str) for item in dirs)
+    ):
+        return ": update 'directories' isn't a list of strings"
+    warn_glob_braces(dirs)
+    return None
 
 
 def validate_dependabot_config(config: CommentedMap | dict) -> None:
@@ -1691,10 +2032,11 @@ def validate_dependabot_config(config: CommentedMap | dict) -> None:
             msg = ": 'updates' isn't a list"
         else:
             for conf in confs:
-                for str_prop in ["directory", "package-ecosystem"]:
-                    if not isinstance(conf[str_prop], str):
-                        msg = f": update '{str_prop}' isn't a string"
-                        break
+                if msg := check_directories(conf):
+                    break
+                if not isinstance(conf["package-ecosystem"], str):
+                    msg = ": update 'package-ecosystem' isn't a string"
+                    break
                 if not isinstance(conf["schedule"], (CommentedMap, dict)):
                     msg = ": update 'schedule' isn't a dict"
                     break
@@ -1712,12 +2054,15 @@ def validate_dependabot_config(config: CommentedMap | dict) -> None:
         raise ValueError(msg)
 
 
-def create_dependabot_config(ecosystems: dict[str, set]) -> list[dict]:
+def create_dependabot_config(
+    ecosystems: dict[str, set], indent: int = 4
+) -> list[dict]:
     """Create a new Dependabot configuration for discovered ecosystems.
 
     TODO: Use a template mechanism for configuring each ecosystem type
 
     :param ecosystems: mapping of paths to package ecosystem names.
+    :param indent: column of the keys in an update entry, for comments.
     :returns: list of updates entries for parsed YAML Dependabot configuration.
 
     >>> (yaml := YAML()).indent(mapping=2, sequence=4, offset=2)
@@ -1739,9 +2084,7 @@ def create_dependabot_config(ecosystems: dict[str, set]) -> list[dict]:
       default-days: 7
     """
     config: dict[str, list[dict]] = {"updates": []}
-    for directory, ecosystem_list in sorted(ecosystems.items()):
-        for ecosystem in sorted(ecosystem_list):
-            add_conf(config, directory, ecosystem)
+    add_missing_confs(config, ecosystems, indent)
     return config["updates"]
 
 
@@ -1812,7 +2155,13 @@ def find_conf(update_confs: list[dict], subdir: str, ecosystem: str) -> bool:
     :returns: True if a matching update configuration is found, else False.
     """
     for uc in update_confs:  # pylint: disable=invalid-name
-        if uc["package-ecosystem"] == ecosystem and uc["directory"] == subdir:
+        if uc["package-ecosystem"] != ecosystem:
+            continue
+        if "directories" in uc:
+            specs = uc["directories"]
+            if any(directory_matches(spec, subdir) for spec in specs):
+                return True
+        elif uc["directory"] == subdir:
             return True
     return False
 
@@ -1849,6 +2198,45 @@ def add_conf(config: dict, subdir: str, eco: str) -> None:
             "cooldown": {"default-days": DEFAULT_DAYS},
         }
     )
+
+
+def add_directories_conf(
+    config: dict, subdirs: list[str], eco: str, indent: int = 4
+) -> None:
+    """Add one `directories` update entry for several directories.
+
+    :param config: parsed Dependabot configuration.
+    :param subdirs: directories for Dependabot checks.
+    :param eco: package ecosystem type.
+    :param indent: column of the keys in an update entry, for the comment.
+
+    >>> conf = {"updates": []}
+    >>> add_directories_conf(conf, ["/a", "/b"], "pub")
+    >>> YAML().dump(conf, sys.stdout)  # doctest: +ELLIPSIS
+    updates:
+    - package-ecosystem: pub
+        # All directories in one entry ...
+        # (the open PR limit ...
+        # To give them different options, ...
+        # (a directory ...
+        # Combining generated PRs ...
+      directories:
+      - /a
+      - /b
+      schedule:
+        interval: monthly
+      cooldown:
+        default-days: 7
+    """
+    entry = CommentedMap()
+    entry["package-ecosystem"] = eco
+    entry["directories"] = CommentedSeq(subdirs)
+    entry["schedule"] = {"interval": DEFAULT_INTERVAL}
+    entry["cooldown"] = {"default-days": DEFAULT_DAYS}
+    entry.yaml_set_comment_before_after_key(
+        "directories", before=DIRECTORIES_COMMENT, indent=indent
+    )
+    config["updates"].append(entry)
 
 
 def update_pre_commit_files(subdir: str = ".") -> int:
@@ -2031,8 +2419,10 @@ _CHECK_GIT_REPOSITORY = "check_git_repository"
 _CONFIG_EMITTER = "config_emitter"
 _EXCLUSIONS_MATCH = "Exclusions.match"
 _FIND_ECOSYSTEMS = "find_ecosystems"
+_GLOB_PATTERNS = "directory_matches"
 _LOAD_ALIASES = "load_dependabot_config"
 _MAIN = "main"
+_MULTI_DIRECTORY = "update_dependabot_config_directories"
 _SAFE_DUMP = "safe_dump"
 _UPDATE_PRE_COMMIT_FILE_PATTERNS = "update_pre_commit_file_patterns"
 _VALIDATE_DEPENDABOT_CONFIG = "validate_dependabot_config"
@@ -2312,6 +2702,219 @@ while parsing a flow mapping
 True
 >>> sys.stderr = stderr
 >>> os.unlink(invalid_file)
+""",
+    # https://github.com/dupuy/reliabot/issues/584
+    _MULTI_DIRECTORY: r"""
+>>> yaml = YAML()
+>>> yaml.indent(mapping=2, sequence=4, offset=2)
+>>> conf = yaml.load('''\
+... version: 2
+... updates:
+...   - package-ecosystem: terraform
+...     directories:
+...       - /old  # inline old
+...       # about a
+...       - /a  # inline a
+...     schedule:
+...       interval: weekly
+...
+...   # about npm
+...   - package-ecosystem: npm
+...     directory: /web
+...     schedule:
+...       interval: weekly
+... ''')
+>>> ecos = {"/a": {"terraform"}, "/b": {"terraform"}, "/web": {"npm"}}
+>>> dont_keep = lambda path: False
+>>> stderr = sys.stderr
+>>> sys.stderr = sys.stdout
+>>> update_dependabot_config(conf, ecos, dont_keep)
+Added '/b' to 'terraform' directories
+Removed obsolete '/old' from 'terraform' entry
+True
+>>> yaml.dump(conf, sys.stdout)
+version: 2
+updates:
+  - package-ecosystem: terraform
+    directories:
+      # about a
+      - /a  # inline a
+      - /b
+    schedule:
+      interval: weekly
+<BLANKLINE>
+  # about npm
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+>>> update_dependabot_config(conf, ecos, dont_keep)
+False
+
+With several entries for an ecosystem, a new directory gets its own entry.
+A glob covers new matching directories.
+
+>>> globs = ["/apps/*", "/gone"]
+>>> weekly = {"interval": "weekly"}
+>>> conf = {"version": 2, "updates": [
+...     {"package-ecosystem": "npm", "directories": list(globs), "schedule": weekly},
+...     {"package-ecosystem": "pip", "directories": list(globs), "schedule": weekly},
+...     {"package-ecosystem": "npm", "directory": "/web", "schedule": weekly},
+... ]}
+>>> ecos = {"/apps/a": {"npm"}, "/gone": {"pip"}, "/web": {"npm"},
+...         "/tool": {"npm"}}
+>>> update_dependabot_config(conf, ecos, dont_keep)
+Removed obsolete '/gone' from 'npm' entry
+Removed obsolete '/apps/*' from 'pip' entry
+True
+>>> [u.get("directories", u.get("directory")) for u in conf["updates"]]
+[['/apps/*'], ['/gone'], '/web', '/tool']
+
+An entry goes when none of its directories remain, unless "keep" matches.
+
+>>> keep = Exclusions(["keep"])
+>>> keep.add("keep", "apps/")
+>>> update_dependabot_config(conf, {"/web": {"npm"}, "/tool": {"npm"}},
+...                          keep.matcher("keep"))
+Removed obsolete 'pip' entry in '/gone'
+True
+>>> sys.stderr = stderr
+""",
+    # Expected results were generated with Ruby 3.3.6, using
+    # Dir.glob(pattern, File::FNM_DOTMATCH) and keeping only directories.
+    # Patterns are all 1 or 2 segments, plus enough of 3 segments to put each
+    # pair of segments together at least once.
+    _GLOB_PATTERNS: r"""
+>>> paths = '''
+... / /.github /.github/w /apps /apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y
+... /lib /libs /libs/z /x /x/apps /x/apps/q
+... '''.split()
+>>> # Each row: a pattern, then the directories that it matches.
+>>> table = '''
+... *                            / /.github /apps /lib /libs /x
+... **                           / /.github /apps /lib /libs /x
+... .*                           / /.github
+... lib*                         /lib /libs
+... [al]*                        /apps /lib /libs
+... apps/*                       /apps /apps/.b /apps/a /apps/x1
+... apps/**                      /apps /apps/.b /apps/a /apps/x1
+... apps/.*                      /apps /apps/.b
+... apps/x?                      /apps/x1
+... apps/[al]*                   /apps/a
+... apps/x[!2]                   /apps/x1
+... */apps                       /apps /x/apps
+... */*                          /.github /.github/w /apps /apps/.b /apps/a
+...                              /apps/x1 /lib /libs /libs/z /x /x/apps
+... */**                         /.github /.github/w /apps /apps/.b /apps/a
+...                              /apps/x1 /lib /libs /libs/z /x /x/apps
+... */a                          /apps/a
+... */.*                         /.github /apps/.b
+... */x?                         /apps/x1
+... */lib*                       /lib /libs
+... */[al]*                      /apps /apps/a /lib /libs /x/apps
+... */x[!2]                      /apps/x1
+... */{lib,apps}                 /apps /lib /x/apps
+... **/apps                      /apps /x/apps
+... **/*                         / /.github /.github/w /apps /apps/.b /apps/a
+...                              /apps/a/c /apps/x1 /apps/x1/y /lib /libs
+...                              /libs/z /x /x/apps /x/apps/q
+... **/**                        / /.github /.github/w /apps /apps/.b /apps/a
+...                              /apps/a/c /apps/x1 /apps/x1/y /lib /libs
+...                              /libs/z /x /x/apps /x/apps/q
+... **/a                         /apps/a
+... **/c                         /apps/a/c
+... **/.*                        / /.github /apps/.b
+... **/x?                        /apps/x1
+... **/lib*                      /lib /libs
+... **/[al]*                     /apps /apps/a /lib /libs /x/apps
+... **/x[!2]                     /apps/x1
+... **/{lib,apps}                /apps /lib /x/apps
+... .*/apps                      /apps
+... .*/*                         /.github /.github/w /apps /lib /libs /x
+... .*/**                        /.github /.github/w /apps /lib /libs /x
+... .*/.*                        /.github
+... .*/lib*                      /lib /libs
+... .*/[al]*                     /apps /lib /libs
+... .*/{lib,apps}                /apps /lib
+... lib*/*                       /libs/z
+... lib*/**                      /libs/z
+... [al]*/*                      /apps/.b /apps/a /apps/x1 /libs/z
+... [al]*/**                     /apps/.b /apps/a /apps/x1 /libs/z
+... [al]*/a                      /apps/a
+... [al]*/.*                     /apps/.b
+... [al]*/x?                     /apps/x1
+... [al]*/[al]*                  /apps/a
+... [al]*/x[!2]                  /apps/x1
+... {lib,apps}/*                 /apps /apps/.b /apps/a /apps/x1 /lib
+... {lib,apps}/**                /apps /apps/.b /apps/a /apps/x1 /lib
+... {lib,apps}/.*                /apps /apps/.b /lib
+... {lib,apps}/x?                /apps/x1
+... {lib,apps}/[al]*             /apps/a
+... {lib,apps}/x[!2]             /apps/x1
+... apps/*/*                     /apps/.b /apps/a /apps/a/c /apps/x1 /apps/x1/y
+... apps/**/**                   /apps /apps/.b /apps/a /apps/a/c /apps/x1
+...                              /apps/x1/y
+... apps/.*/.*                   /apps/.b
+... */apps/*                     /apps/.b /apps/a /apps/x1 /x/apps/q
+... */*/**                       /.github/w /apps/.b /apps/a /apps/a/c /apps/x1
+...                              /apps/x1/y /libs/z /x/apps /x/apps/q
+... */**/a                       /apps/a
+... */a/c                        /apps/a/c
+... */[al]*/x[!2]                /apps/x1
+... **/apps/**                   /apps/.b /apps/a /apps/x1 /x/apps/q
+... **/*/a                       /apps/a
+... **/**/c                      /apps/a/c
+... **/.*/lib*                   /lib /libs
+... **/{lib,apps}/*              /apps/.b /apps/a /apps/x1 /x/apps/q
+... .*/apps/.*                   /apps/.b
+... .*/*/x?                      /apps/x1
+... .*/**/lib*                   /lib /libs
+... .*/lib*/*                    /libs/z
+... .*/[al]*/**                  /apps/.b /apps/a /apps/x1 /libs/z
+... {lib,apps}/**/*              /apps /apps/.b /apps/a /apps/a/c /apps/x1
+...                              /apps/x1/y /lib
+... {lib,apps}/a/**              /apps/a /apps/a/c
+... '''
+>>> # Patterns that match no directory.
+>>> unmatched = '''
+... x? x[!2] apps/lib* */c a/* a/** a/.* a/x? a/lib* a/[al]* a/x[!2] c/* c/**
+... c/.* c/x? c/lib* c/[al]* c/x[!2] .*/a .*/c .*/x? .*/x[!2] x?/apps x?/*
+... x?/** x?/a x?/c x?/.* x?/x? x?/lib* x?/[al]* x?/x[!2] x?/{lib,apps}
+... lib*/apps lib*/a lib*/c lib*/.* lib*/x? lib*/lib* lib*/[al]* lib*/x[!2]
+... lib*/{lib,apps} [al]*/apps [al]*/c [al]*/lib* [al]*/{lib,apps} x[!2]/apps
+... x[!2]/* x[!2]/** x[!2]/a x[!2]/c x[!2]/.* x[!2]/x? x[!2]/lib* x[!2]/[al]*
+... x[!2]/x[!2] x[!2]/{lib,apps} {lib,apps}/lib* apps/x?/x? apps/lib*/lib*
+... apps/[al]*/[al]* apps/x[!2]/x[!2] */c/.* */.*/x? */x?/lib* */lib*/[al]*
+... */x[!2]/{lib,apps} */{lib,apps}/apps **/a/.* **/c/x? **/x?/[al]*
+... **/lib*/x[!2] **/[al]*/{lib,apps} **/x[!2]/apps a/*/c a/**/.* a/a/x?
+... a/c/lib* a/.*/[al]* a/x?/x[!2] a/lib*/{lib,apps} a/[al]*/apps a/x[!2]/*
+... a/{lib,apps}/** c/*/.* c/**/x? c/a/lib* c/c/[al]* c/.*/x[!2]
+... c/x?/{lib,apps} c/lib*/apps c/[al]*/* c/x[!2]/** .*/a/[al]* .*/c/x[!2]
+... .*/.*/{lib,apps} .*/x?/apps .*/x[!2]/a .*/{lib,apps}/c x?/apps/x? x?/*/lib*
+... x?/**/[al]* x?/a/x[!2] x?/c/{lib,apps} x?/.*/apps x?/x?/* x?/lib*/**
+... x?/[al]*/a x?/x[!2]/c x?/{lib,apps}/.* lib*/apps/lib* lib*/*/[al]*
+... lib*/**/x[!2] lib*/a/{lib,apps} lib*/c/apps lib*/.*/* lib*/x?/**
+... lib*/lib*/a lib*/[al]*/c lib*/x[!2]/.* lib*/{lib,apps}/x? [al]*/apps/[al]*
+... [al]*/*/x[!2] [al]*/**/{lib,apps} [al]*/a/apps [al]*/c/* [al]*/.*/**
+... [al]*/x?/a [al]*/lib*/c [al]*/[al]*/.* [al]*/x[!2]/x? [al]*/{lib,apps}/lib*
+... x[!2]/apps/x[!2] x[!2]/*/{lib,apps} x[!2]/**/apps x[!2]/a/* x[!2]/c/**
+... x[!2]/.*/a x[!2]/x?/c x[!2]/lib*/.* x[!2]/[al]*/x? x[!2]/x[!2]/lib*
+... x[!2]/{lib,apps}/[al]* {lib,apps}/*/apps {lib,apps}/.*/c {lib,apps}/x?/.*
+... {lib,apps}/lib*/x? {lib,apps}/[al]*/lib* {lib,apps}/x[!2]/[al]*
+... {lib,apps}/{lib,apps}/x[!2]
+... '''.split()
+>>> rows = []
+>>> for line in table.strip().splitlines():
+...     if line.startswith(' '):  # Continuation of the previous row.
+...         rows[-1] += line.split()
+...     else:
+...         rows.append(line.split())
+>>> for pattern, *matched in rows + [[item] for item in unmatched]:
+...     got = [p for p in paths if directory_matches(pattern, p)]
+...     if sorted(got) != sorted(matched):
+...         print(f'{pattern}: {got} != {matched}')
+>>> len(rows) + len(unmatched)
+224
 """,
     _SAFE_DUMP: r"""
 >>> stderr = sys.stderr

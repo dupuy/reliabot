@@ -445,6 +445,7 @@ except ModuleNotFoundError as module_not_found:
 else:
     from ruamel.yaml.comments import CommentedMap, CommentedSeq
     from ruamel.yaml.error import YAMLError
+    from ruamel.yaml.events import AliasEvent
     from ruamel.yaml.parser import ParserError
     from ruamel.yaml.reader import ReaderError
 
@@ -1054,6 +1055,7 @@ def load_dependabot_config(config_yml: bytes) -> CommentedMap | dict:
 
     :param config_yml: Path name of Dependabot configuration.
     :returns: YAML dict with all configuration from `dependabot.yml`.
+    :raises ValueError: if the file has YAML aliases, or is not a mapping.
 
     >>> dependabot_yml = join(TESTDIR, b"configured", GITHUB_DEPENDABOT)
     >>> load_dependabot_config(dependabot_yml)  # doctest: +ELLIPSIS
@@ -1062,6 +1064,13 @@ def load_dependabot_config(config_yml: bytes) -> CommentedMap | dict:
     with open(config_yml, encoding="utf-8") as dependabot_file:
         try:
             with time_limit(15.0):
+                for event in YAML(pure=PURE).parse(dependabot_file):
+                    if isinstance(event, AliasEvent):
+                        line = event.start_mark.line + 1
+                        msg = f"YAML alias '*{event.anchor}' on line {line}"
+                        msg = f"{msg}: Dependabot doesn't support aliases"
+                        raise ValueError(msg)
+                dependabot_file.seek(0)
                 config = YAML(pure=PURE).load(dependabot_file)
         except TimeLimitError:
             # decode bytes filename for f-string
@@ -2011,6 +2020,7 @@ _CHECK_GIT_REPOSITORY = "check_git_repository"
 _CONFIG_EMITTER = "config_emitter"
 _EXCLUSIONS_MATCH = "Exclusions.match"
 _FIND_ECOSYSTEMS = "find_ecosystems"
+_LOAD_ALIASES = "load_dependabot_config"
 _MAIN = "main"
 _SAFE_DUMP = "safe_dump"
 _UPDATE_PRE_COMMIT_FILE_PATTERNS = "update_pre_commit_file_patterns"
@@ -2167,6 +2177,16 @@ config-bis/nuget/NuGetXConfig
 config-bis/pip/pdm.lock
 config-ter/bazel/MODULE.bazel.lock
 config-ter/conda/spec-file.txt
+""",
+    _LOAD_ALIASES: r"""
+>>> with tempfile.TemporaryDirectory() as temp:
+...     path = os.path.join(temp, "dependabot.yml")
+...     with open(path, "w", encoding="utf-8") as yml:
+...         _ = yml.write("a: &dirs [/a]\nb: *dirs\n")
+...     load_dependabot_config(os.fsencode(path))
+Traceback (most recent call last):
+...
+ValueError: YAML alias '*dirs' on line 2: Dependabot doesn't support aliases
 """,
     _MAIN: r"""
 >>> stderr = sys.stderr

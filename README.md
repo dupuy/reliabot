@@ -355,6 +355,10 @@ Dependabot configuration.
 > start” line (`‑‑‑`) and _before_ the first line with YAML data, such as
 > `version: 2`.
 
+> ⚠️**Important**: Dependabot doesn't support YAML aliases (like `*name`), so
+> Reliabot reports an error and leaves a `dependabot.yml` that has them
+> unchanged. Replace each alias with a copy of the value it refers to.
+
 ### Keeping Dependabot configuration
 
 If Reliabot removes your Dependabot configuration for a directory for any

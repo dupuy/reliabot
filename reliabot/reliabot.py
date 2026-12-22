@@ -251,7 +251,7 @@ All directories in one entry get the same options and open PR limits
 (the open PR limit is per-directory, or group if they are grouped).
 To give them different options, split them into copies of this entry
 (a directory must not be matched by multiple entries).
-Combining generated PRs is managed with `group:` configuration.
+Combining generated PRs is managed with `groups:` configuration.
 """
 
 DOCTEST_OPT = "--self-test"  # Command line option for running doctests.
@@ -1735,6 +1735,46 @@ def remove_obsolete_confs(
     return changed
 
 
+def is_glob(spec: str) -> bool:
+    """Check whether Dependabot expands an item of `directories` as a glob.
+
+    :param spec: directory name or glob from the configuration.
+    :returns: True if `spec` has `*`, `?`, or paired `[..]` brackets.
+    """
+    return "*" in spec or "?" in spec or ("[" in spec and "]" in spec)
+
+
+def warn_glob_braces(specs: Iterable[str]) -> None:
+    r"""Warn about globs that rely on undocumented brace expansion.
+
+    Dependabot only expands braces in globs, and may stop doing so. Reliabot
+    may then drop support too.
+
+    :param specs: items of a `directories` list.
+
+    >>> stderr = sys.stderr
+    >>> sys.stderr = sys.stdout
+    >>> warn_glob_braces(["/a/{b,c}/*"])
+    'directories' glob '/a/{b,c}/*' has a '{b,c}' brace expansion
+     use separate items instead
+    >>> warn_glob_braces(["/a/{backup}/*"])
+    'directories' glob '/a/{backup}/*' has unescaped {} braces
+     backslash-escape them or avoid glob
+    >>> warn_glob_braces(["/a/{b,c}", r"/a/\{b\}/*", "/a/*"])
+    >>> sys.stderr = stderr
+    """
+    for spec in specs:
+        if is_glob(spec) and re.search(r"(^|[^\\])[{}]", spec):
+            if match := re.search(r"\{[\w/.-]+,[\w/.,-]+\}", spec):
+                braces = f"a '{match.group(0)}' brace expansion"
+                remedy = "use separate items instead"
+            else:
+                braces = "unescaped {} braces"
+                remedy = "backslash-escape them or avoid glob"
+            msg = f"'directories' glob '{spec}' has {braces}\n {remedy}"
+            dedup_warn(f"{msg}", msg)
+
+
 def directory_matches(spec: str, path: str) -> bool:
     r"""Check whether an item of `directories` covers a directory.
 
@@ -1767,10 +1807,8 @@ def directory_matches(spec: str, path: str) -> bool:
     spec = spec.strip("/")
     path = path.strip("/")
     # Dependabot won't expand braces unless other glob characters are present
-    if not ("*" in spec or "?" in spec or ("[" in spec and "]" in spec)):
+    if not is_glob(spec):
         return spec == path
-    # TODO: warn() if glob has un-escaped "{" or "}" braces
-    #   (it's undocumented Dependabot behavior and Reliabot may drop support)
     parts = path.split("/") if path else []
     try:
         return any(
@@ -1952,6 +1990,7 @@ def check_directories(conf: CommentedMap | dict) -> str | None:
         and all(isinstance(item, str) for item in dirs)
     ):
         return ": update 'directories' isn't a list of strings"
+    warn_glob_braces(dirs)
     return None
 
 

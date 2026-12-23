@@ -467,6 +467,26 @@ directory name does _not_ prevent the removal of any pattern that matches it.
 >       - some/path/two/*
 > ```
 
+#### Grouping pull requests
+
+A `directories` entry shares options, but Dependabot still needs `groups` to
+combine updates into fewer pull requests. To have Reliabot add `groups` to each
+`directories` entry that it creates, add a comment like this:
+
+```yaml
+# reliabot: grouping=by-deps
+version: 2
+```
+
+| Value     | Group name                  | Pull requests                   |
+| --------- | --------------------------- | ------------------------------- |
+| `no`      | (no `groups`)               | for each directory + dependency |
+| `by-deps` | _ecosystem_`-by-dependency` | for each ecosystem + dependency |
+| `all`     | _ecosystem_`-all`           | for each ecosystem              |
+
+Reliabot never adds or changes `groups` in existing entries. Both kinds of
+group apply only to version updates, not to security updates.
+
 ### Reliabot directory/glob matching
 
 In addition to the special meaning of trailing `/`, Reliabot directory matching
@@ -604,15 +624,16 @@ before the document start marker, like this:
 
 ## Reliabot configuration summary
 
-| Comment tag        | Affects           | Repeats  | Notes                    |
-| ------------------ | ----------------- | :------: | ------------------------ |
-| `ignore`=_path_    | adding entries    |  Append  | ignores `/` at start/end |
-| `keep`=_path_      | removing entries  |  Append  | ignores `/` at start/end |
-| `mapping`=_int_    | mapping indent    | Override | int>0 (default 4)        |
-| `offset`=_int_     | seq. mark indent  | Override | int≥0 (default 2)        |
-| `sequence`=_int_   | seq. value indent | Override | int>`offset` (default 4) |
-| `width`=_int_      | line width wrap   | Override | + indent? (default 80)   |
-| `yaml-start`=`off` | initial `---`     | Override | or `false`/`true` (`on`) |
+| Comment tag        | Affects           | Repeats  | Notes                  |
+| ------------------ | ----------------- | :------: | ---------------------- |
+| `grouping`=_value_ | new entries       | Override | `no`, `by-deps`, `all` |
+| `ignore`=_path_    | adding entries    |  Append  | ignores `/` at start   |
+| `keep`=_path_      | removing entries  |  Append  | ignores `/` at start   |
+| `mapping`=_int_    | mapping indent    | Override | int>0 (default 4)      |
+| `offset`=_int_     | seq. mark indent  | Override | int≥0 (default 2)      |
+| `sequence`=_int_   | seq. value indent | Override | int>offset (default 4) |
+| `width`=_int_      | line width wrap   | Override | + indent? (default 80) |
+| `yaml-start`=`off` | initial `---`     | Override | or any "truthy" string |
 
 [1]: https://www.terraform.io/use-cases/infrastructure-as-code
 [2]: https://translate.google.com/?sl=la&tl=en&text=Quis%20renovatores%20ipsos%20renovat%3F&op=translate

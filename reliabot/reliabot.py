@@ -405,6 +405,9 @@ ECOSYSTEM_RE_MATCHER = "(?i)" + "|".join(ECOSYSTEM_RE_GROUPS.values())
 EMITTER_INDENTS = {"mapping": 4, "offset": 2, "sequence": 4}
 EMITTER_SETTINGS: dict = EMITTER_INDENTS | {"width": 76, "yaml-start": True}
 EXCLUSIONS: dict[str, set[str]] = {"ignore": set(), "keep": set()}
+# Setting for the `groups` of new `directories` entries, and its choices.
+GROUPING_KEY = "grouping"
+GROUPINGS = ("no", "by-deps", "all")
 
 FS_ENCODING = sys.getfilesystemencoding()
 
@@ -886,7 +889,10 @@ def _run(optargv: list[str] | None) -> int:
             return Err.CONFIG
 
         settings = extract_settings(
-            conf, EMITTER_SETTINGS | {key: set() for key in EXCLUSIONS}
+            conf,
+            EMITTER_SETTINGS
+            | {key: set() for key in EXCLUSIONS}
+            | {GROUPING_KEY: GROUPINGS[0]},
         )
 
         exclude = configure_exclusions(settings)
@@ -895,7 +901,8 @@ def _run(optargv: list[str] | None) -> int:
 
         keep = exclude.matcher("keep")
         indent = config_emitter(YAML(pure=PURE), settings)["sequence"]
-        if update_dependabot_config(conf, ecosystems, keep, indent):
+        grouping = settings[GROUPING_KEY]
+        if update_dependabot_config(conf, ecosystems, keep, indent, grouping):
             modified = True
             action = "write"
             dedup_warn(f"{update_status} '{d_name}'...")
@@ -1160,6 +1167,11 @@ def get_comment_settings(settings: dict, comment: str) -> None:
                     dedup_warn(f"{bad_setting}: '{word}'", key)
             elif isinstance(settings[key], set):
                 settings[key].add(value)
+            elif key == GROUPING_KEY:
+                if value in GROUPINGS:
+                    settings[key] = value
+                else:
+                    dedup_warn(f"{bad_setting}: '{word}'", key)
             elif isinstance(settings[key], int):
                 try:
                     settings[key] = int(value)
@@ -1563,6 +1575,7 @@ def update_dependabot_config(
     ecosystems: dict[str, Any],
     kept: Callable[[str], bool],
     indent: int = 4,
+    grouping: str = "no",
 ) -> bool:
     """Update Dependabot configuration with discovered ecosystems.
 
@@ -1573,6 +1586,7 @@ def update_dependabot_config(
     :param ecosystems: Mapping of paths to package ecosystem names.
     :param kept: Matching function that returns whether path is kept.
     :param indent: column of the keys in an update entry, for comments.
+    :param grouping: one of `GROUPINGS`, for new `directories` entries.
     :returns: True if this function makes changes to the configuration.
     :raises ValueError: if configuration is invalid or is an unknown version.
 
@@ -1638,7 +1652,7 @@ def update_dependabot_config(
     confs = config["updates"]
 
     try:
-        added = add_missing_confs(config, ecosystems, indent)
+        added = add_missing_confs(config, ecosystems, indent, grouping)
         removed = remove_obsolete_confs(confs, ecosystems, kept)
     except (KeyError, TypeError) as config_err:
         msg = "Invalid Dependabot configuration"
@@ -1647,7 +1661,10 @@ def update_dependabot_config(
 
 
 def add_missing_confs(
-    config: dict, ecosystems: dict[str, Any], indent: int = 4
+    config: dict,
+    ecosystems: dict[str, Any],
+    indent: int = 4,
+    grouping: str = "no",
 ) -> bool:
     """Add configuration for ecosystem directories that no entry covers.
 
@@ -1658,6 +1675,7 @@ def add_missing_confs(
     :param config: parsed Dependabot configuration.
     :param ecosystems: Mapping of paths to package ecosystem names.
     :param indent: column of the keys in an update entry, for comments.
+    :param grouping: one of `GROUPINGS`, for new `directories` entries.
     :returns: True if this function makes changes to the configuration.
     """
     confs = config["updates"]
@@ -1682,7 +1700,9 @@ def add_missing_confs(
             dedup_warn(f"Added '{directory}' to '{eco}' directories")
         elif not same and len(new_dirs[eco]) > 1:
             if directory == new_dirs[eco][0]:
-                add_directories_conf(config, new_dirs[eco], eco, indent)
+                add_directories_conf(
+                    config, new_dirs[eco], eco, indent, grouping
+                )
         else:
             add_conf(config, directory, eco)
     return bool(missing)
@@ -2201,7 +2221,11 @@ def add_conf(config: dict, subdir: str, eco: str) -> None:
 
 
 def add_directories_conf(
-    config: dict, subdirs: list[str], eco: str, indent: int = 4
+    config: dict,
+    subdirs: list[str],
+    eco: str,
+    indent: int = 4,
+    grouping: str = "no",
 ) -> None:
     """Add one `directories` update entry for several directories.
 
@@ -2209,6 +2233,7 @@ def add_directories_conf(
     :param subdirs: directories for Dependabot checks.
     :param eco: package ecosystem type.
     :param indent: column of the keys in an update entry, for the comment.
+    :param grouping: one of `GROUPINGS`, to add `groups` for pull requests.
 
     >>> conf = {"updates": []}
     >>> add_directories_conf(conf, ["/a", "/b"], "pub")
@@ -2233,6 +2258,11 @@ def add_directories_conf(
     entry["directories"] = CommentedSeq(subdirs)
     entry["schedule"] = {"interval": DEFAULT_INTERVAL}
     entry["cooldown"] = {"default-days": DEFAULT_DAYS}
+    if grouping == "by-deps":
+        rules = {"group-by": "dependency-name"}
+        entry["groups"] = {f"{eco}-by-dependency": rules}
+    elif grouping == "all":
+        entry["groups"] = {f"{eco}-all": {"patterns": ["*"]}}
     entry.yaml_set_comment_before_after_key(
         "directories", before=DIRECTORIES_COMMENT, indent=indent
     )
@@ -2778,6 +2808,30 @@ An entry goes when none of its directories remain, unless "keep" matches.
 ...                          keep.matcher("keep"))
 Removed obsolete 'pip' entry in '/gone'
 True
+>>> sys.stderr = stderr
+
+The grouping setting adds `groups` only to new `directories` entries.
+
+>>> pip = {"package-ecosystem": "pip", "directories": ["/a"], "schedule": weekly}
+>>> ecos = {"/a": {"npm", "pip"}, "/b": {"npm", "pip"}, "/c": {"cargo"}}
+>>> for grouping in GROUPINGS:
+...     conf = {"version": 2, "updates": [dict(pip, directories=["/a"])]}
+...     _ = add_missing_confs(conf, ecos, grouping=grouping)
+...     found = {u["package-ecosystem"]: u.get("groups") for u in conf["updates"]}
+...     print(grouping, found["npm"], found["pip"], found["cargo"])
+no None None None
+by-deps {'npm-by-dependency': {'group-by': 'dependency-name'}} None None
+all {'npm-all': {'patterns': ['*']}} None None
+
+>>> settings = {GROUPING_KEY: "no"}
+>>> get_comment_settings(settings, "grouping=all")
+>>> settings
+{'grouping': 'all'}
+>>> sys.stderr = sys.stdout
+>>> get_comment_settings(settings, "grouping=some")
+Bad '# reliabot:' setting: 'grouping=some'
+>>> settings
+{'grouping': 'all'}
 >>> sys.stderr = stderr
 """,
     # Expected results were generated with Ruby 3.3.6, using

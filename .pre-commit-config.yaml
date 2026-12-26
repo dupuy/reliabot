@@ -373,7 +373,7 @@ repos:
         exclude: tests/
 
   - repo: https://github.com/errata-ai/vale
-    rev: 25540b75b3156918ac8b83da064c1db8ce318141 # frozen: v3.32.0
+    rev: 8839e68b2783265791c9387c7e9953eb9226ae98 # frozen: v3.33.1
     hooks:
       - id: vale
         exclude: CHANGELOG*|LICENSE|humans[.]txt|requirements.*|styles/
@@ -410,7 +410,7 @@ repos:
 
   # Docker
   - repo: https://github.com/hadolint/hadolint
-    rev: 362774a60f0f9bec4aabb7c6c367a7c40630ee00 # frozen: v2.16.1
+    rev: 705243a7125060530cad1a88f8b04c39934a8345 # frozen: v2.17.0
     hooks:
       - id: hadolint
         args: [--failure-threshold=info]

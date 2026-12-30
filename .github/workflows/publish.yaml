@@ -6,7 +6,7 @@ name: 'Publish release'
 # and OIDC tokens even for pull requests from forks.
 
 # no checkout, no direct context use
-# jactionlint ignore=dangerous-triggers
+# arbitre ignore=dangerous-triggers
 on:
   workflow_run:
     branches: [main]
@@ -80,7 +80,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         # values are sanitized with safe()
-        # jactionlint ignore=github-env
+        # arbitre ignore=github-env
         run: |
           if [ "${RUNNER_DEBUG:-}" = "1" ]; then set -x; fi
           # Use sed filter to protect against metachars in folder name
@@ -350,7 +350,7 @@ jobs:
       id-token: write
     cache-mode: read
     # MUST use @v2.* version pin rather than a hash, required for SLSA Level 3
-    # jactionlint ignore=unpinned-uses
+    # arbitre ignore=unpinned-uses
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
     with:
       base64-subjects: ${{ needs.prepare.outputs.hashes }}

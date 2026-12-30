@@ -5,7 +5,7 @@ name: Cancel jobs pending approval on a PR close
 # any jobs that were never approved. Use scripts/stalled-actions.sh to see if
 # this is working as intended.
 # OK as no code checkout or user input
-# jactionlint ignore=dangerous-triggers
+# arbitre ignore=dangerous-triggers
 on:
   pull_request_target:
     types: [closed]

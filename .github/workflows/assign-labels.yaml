@@ -10,7 +10,7 @@
 name: 'Assign labels to PRs from conventional commit titles'
 
 # OK as no code checkout or user input
-# jactionlint ignore=dangerous-triggers
+# arbitre ignore=dangerous-triggers
 on:
   pull_request_target:
     branches: ['main']

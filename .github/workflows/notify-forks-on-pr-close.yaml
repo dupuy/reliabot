@@ -1,7 +1,7 @@
 name: Notify fork on PR close/merge
 
 # OK as no code checkout or user input
-# jactionlint ignore=dangerous-triggers
+# arbitre ignore=dangerous-triggers
 on:
   pull_request_target: # not pull_request as that requires workflow approval
     branches:

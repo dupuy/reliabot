@@ -136,7 +136,7 @@ repos:
     rev: 57b21406f092110c18776e39b0bda50d37c945c8 # frozen: v2.4.3
     hooks:
       - id: codespell
-        args: [-L, 'intoto,pullrequest,pullrequests']
+        args: [-L, 'arbitre,intoto,pullrequest,pullrequests']
         exclude: styles/
   - repo: https://github.com/gitleaks/gitleaks
     rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # frozen: v8.30.1
@@ -192,20 +192,13 @@ repos:
         language_version: '3.11'
 
   # GitHub Actions and Workflows
-  - repo: local
-    # Local repo + PyPI wheel hashes since deprecation of .pre-commit-hooks.yaml
-    # that is planned to be removed in jactionlint v3.
+  - repo: https://github.com/dupuy/arbitre-pre-commit-hook-base
+    rev: a6a914416bb4e0499779f5eb84b1c72e0edf3eaf # frozen: v0.1.0
     hooks:
-      - id: jactionlint
-        name: Lint GitHub Actions workflow files
-        entry: jactionlint
-        language: python
+      - id: arbitre
         additional_dependencies:
-          - jactionlint==2.7.0
+          - arbitre==3.2.0
           - shellcheck-py==0.11.0.1
-        types: [yaml]
-        files: >-
-          ^(\.github/workflows/|\.github/dependabot\.yml$|(.*/)?action\.ya?ml$)
         exclude: testdir/
   # Prettier --write for GitHub workflows in local repository
   - repo: local
@@ -322,7 +315,7 @@ repos:
       - id: ruff-format
   - repo: https://github.com/python-poetry/poetry
     # see https://python-poetry.org/docs/pre-commit-hooks/#faq
-    rev: 07025d0628a2d7b3af9650cefef645bac5bbd290 # frozen: 2.5.3
+    rev: e08119b19e4003aeeae170cc340beca72e6ff00e # frozen: 2.5.4
     hooks:
       - id: poetry-lock
       # NOTE: poetry-check complains about tools.poetry settings that can't
@@ -373,7 +366,7 @@ repos:
         exclude: tests/
 
   - repo: https://github.com/errata-ai/vale
-    rev: 8839e68b2783265791c9387c7e9953eb9226ae98 # frozen: v3.33.1
+    rev: 44ce076df12e2a7303d91567d925fac7ea2c9da0 # frozen: v3.33.2
     hooks:
       - id: vale
         exclude: CHANGELOG*|LICENSE|humans[.]txt|requirements.*|styles/
@@ -410,7 +403,7 @@ repos:
 
   # Docker
   - repo: https://github.com/hadolint/hadolint
-    rev: 705243a7125060530cad1a88f8b04c39934a8345 # frozen: v2.17.0
+    rev: 6e05d22701e9743bc9985653616019c703ab2524 # frozen: v2.19.0
     hooks:
       - id: hadolint
         args: [--failure-threshold=info]
@@ -488,7 +481,6 @@ ci:
   skip:
     - fix-frozen-tags
     - hadolint
-    - jactionlint # pending update with go-to-wheel fix for R/O filesystems
     - markdown-link-check
     - poetry-lock
     - prettier-workflows

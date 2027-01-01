@@ -353,7 +353,7 @@ repos:
           - mdformat-beautysh==1.0.0 # shell
           - mdformat-black==0.1.1 # python
           - mdformat-config==0.2.1 # json, toml, yaml
-          - mdformat-frontmatter==2.2.0 # for Markdown & YAML
+          - mdformat-frontmatter==2.3.0 # for Markdown & YAML
           - mdformat-gfm==1.0.0 # GitHub-flavored Markdown
           - mdformat-toc==0.5.0 # generate table of contents
         exclude: docs/CHANGELOG-.*|styles/|tests/
